@@ -16,6 +16,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 EMBEDDING_DIM = 384  # bge-small; fixed in the schema, see migration.
 
+# Canonical arm list (Phase 1 contract). Sensei corpus, gate, and bandit all
+# import this — never redefine it locally.
+ARMS = (
+    "comply",
+    "clarify",
+    "socratic",
+    "show_reasoning",
+    "push_back",
+    "admit_ignorance",
+)
+
 
 def _utcnow() -> datetime:
     """Return the current UTC timestamp.
