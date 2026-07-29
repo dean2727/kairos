@@ -1,0 +1,180 @@
+"""Pydantic domain models — the single source of truth for entity shapes.
+
+These models cross the repository boundary (never ORM rows), and their JSON
+Schema is what the frontend's TypeScript types are generated from.
+
+Standing rules encoded here:
+    - Feature values always carry a reliability weight, never a bare scalar.
+    - Precision decomposes by provenance channel and channels never merge.
+"""
+
+import uuid
+from datetime import UTC, datetime
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field
+
+EMBEDDING_DIM = 384  # bge-small; fixed in the schema, see migration.
+
+
+def _utcnow() -> datetime:
+    """Return the current UTC timestamp.
+
+    Returns:
+        Timezone-aware ``datetime`` in UTC.
+
+    Raises:
+        OSError: If the system clock is unavailable (effectively never).
+    """
+    return datetime.now(UTC)
+
+
+class ProvenanceChannel(StrEnum):
+    """Where a piece of evidence about the user came from."""
+
+    BEHAVIORAL = "behavioral"
+    STATED = "stated"
+    USER_CONFIRMED = "user_confirmed"
+
+
+class ChannelPrecision(BaseModel):
+    """Precision decomposed by provenance channel — channels never merge.
+
+    Behavioral evidence caps effective precision on tape-checkable claims;
+    first-person channels cannot raise confidence unchecked (standing rule 6).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    behavioral: float = 0.0
+    stated: float = 0.0
+    user_confirmed: float = 0.0
+
+
+class FeatureValue(BaseModel):
+    """A single feature reading: value plus how much to trust it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    value: float
+    reliability: float = 1.0
+
+
+class User(BaseModel):
+    """A Kairos user."""
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class ArmPosterior(BaseModel):
+    """Per-user, per-arm Bayesian linear posterior (the loaded dice).
+
+    Mean and covariance are over the feature map phi(x, a). Error bars shrink
+    on demonstrated accuracy only — never on elapsed time (standing rule 2).
+    """
+
+    mean: list[float]
+    covariance: list[list[float]]
+    observation_count: int = 0
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class Trace(BaseModel):
+    """One turn's full decision record — the most important row in the system.
+
+    Written half at decision time (features, draws, arm) and appended to as
+    downstream signals land. The night shift reads nothing else.
+    """
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    user_id: uuid.UUID
+    session_id: uuid.UUID
+    turn_index: int
+    transcript: str
+    raw_features: dict[str, FeatureValue] = Field(default_factory=dict)
+    calibrated_features: dict[str, FeatureValue] = Field(default_factory=dict)
+    gated_arms: list[str] = Field(default_factory=list)
+    draws: dict[str, float] = Field(default_factory=dict)
+    chosen_arm: str | None = None
+    corpus_hash: str | None = None
+    response: str | None = None
+    stage_latency_ms: dict[str, float] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class Signal(BaseModel):
+    """A behavioral event keyed to a trace (rephrase, barge-in, completion...)."""
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    trace_id: uuid.UUID
+    user_id: uuid.UUID
+    detector: str
+    payload: dict = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class DigestFact(BaseModel):
+    """Layer-1 memory: an atomic, attested claim re-derived nightly from the tape."""
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    user_id: uuid.UUID
+    text: str
+    embedding: list[float] | None = None
+    context_embedding: list[float] | None = None
+    verifiable_by_tape: bool = False
+    precision: ChannelPrecision = Field(default_factory=ChannelPrecision)
+    disputed: bool = False
+    supporting_trace_ids: list[uuid.UUID] = Field(default_factory=list)
+    last_attested_at: datetime = Field(default_factory=_utcnow)
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class TraitException(BaseModel):
+    """A visible if-then carve-out on a trait ("...except money topics")."""
+
+    model_config = ConfigDict(frozen=True)
+
+    context: str
+    direction: str
+    supporting_fact_ids: list[uuid.UUID] = Field(default_factory=list)
+    user_attested: bool = False
+
+
+class Trait(BaseModel):
+    """Layer-2 memory: a conditioned tendency with exceptions and evidence scope.
+
+    Precision is weighted by context diversity, not raw fact count; applying a
+    trait outside ``evidence_scope`` incurs an out-of-scope discount.
+    """
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    user_id: uuid.UUID
+    dimension: str
+    base_tendency: str
+    exceptions: list[TraitException] = Field(default_factory=list)
+    evidence_scope: list[str] = Field(default_factory=list)
+    precision: ChannelPrecision = Field(default_factory=ChannelPrecision)
+    supporting_fact_ids: list[uuid.UUID] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class Narrative(BaseModel):
+    """Layer-3 memory: cited free-text synthesis. Conditions expression only —
+    never fed to the readers (standing rule 9)."""
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    user_id: uuid.UUID
+    text: str
+    cited_trait_ids: list[uuid.UUID] = Field(default_factory=list)
+    cited_fact_ids: list[uuid.UUID] = Field(default_factory=list)
+    version: int = 1
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class DetectorReliability(BaseModel):
+    """Audited trust score for a tier-2 behavioral detector."""
+
+    detector: str
+    reliability: float = 1.0
+    updated_at: datetime = Field(default_factory=_utcnow)
