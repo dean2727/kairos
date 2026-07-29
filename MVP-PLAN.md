@@ -44,8 +44,8 @@ graph TD
     end
 
     subgraph P3 [Phase 3 — Memory and visible learning]
-        N12[N12 Memory digests: re-derived from verbatim, per-fact precision]
-        N13[N13 Learned-about-you UI + Pydantic-to-TS type codegen]
+        N12[N12 Memory digests + trait abstraction, per-fact precision]
+        N13[N13 Editable learned-about-you UI + Pydantic-to-TS type codegen]
     end
 
     subgraph P4 [Phase 4 — Night shift]
@@ -152,8 +152,12 @@ scatter = posterior uncertainty, divergence = a first-class feature (the
 closeness-communication-bias detector); (b) stakes classifier — one cheap call,
 digest-conditioned; (c) local features — bge-small embedding (sentence-transformers,
 CPU), turn count, rephrase rate, idiographic z-scores vs. this user's own running
-baselines. Until N12 exists, the digest input is empty and the dual-run degenerates
-gracefully to a single run.
+baselines; (d) prosodic features — pause-before-answer, speech rate, filler rate,
+response latency — derived from Deepgram word timings, again as z-scores against this
+user's own baselines, never population norms (how it was said, not just what). The
+prosodic slots are defined in the schema here so traces stay stable, but they only
+populate once N9 delivers timing data; until then they carry nulls. Until N12 exists,
+the digest input is empty and the dual-run degenerates gracefully to a single run.
 *Deps: N1. Accept: feature vector returned under budget on live calls; timeout path tested.*
 
 **N5 — Calibration interface.** Per-signal, per-model staircase abstraction with three
@@ -187,10 +191,11 @@ into TTS for early first-audio.
 
 **N9 — Wire the decision layer in.** Readers fire speculatively on interim transcripts
 while the user is still talking; on final transcript, re-fire only if materially
-different; decision resolves before LLM dispatch; winning playbook prepends. Latency
-budget instrumented end-to-end (speech-end → first-audio).
-*Deps: N7, N8. Accept: arm visibly changes model behavior; p95 speech-end→first-audio
-measured and logged.*
+different; decision resolves before LLM dispatch; winning playbook prepends. Deepgram
+word timings start feeding N4's prosodic slots here (pause, pace, fillers vs. the user's
+own baselines). Latency budget instrumented end-to-end (speech-end → first-audio).
+*Deps: N7, N8. Accept: arm visibly changes model behavior; prosodic features populate in
+traces; p95 speech-end→first-audio measured and logged.*
 
 **N10 — Frontend.** Next.js app: Daily room join via `daily-js`, push-to-talk (pointer
 events + spacebar hold), Framer Motion orb reflecting turn state, `useReducer` turn
@@ -204,19 +209,31 @@ written per turn including downstream in-session signals (rephrase, barge-in, co
 
 ### Phase 3 — Memory & visible learning
 
-**N12 — Memory digests.** Nightly job derives digest facts **from verbatim traces, from
-scratch — never by editing prior digests** (no retelling-entrenchment). Each fact carries
-attestation count, recency, outcome-verified flag; retrieval passes precision alongside
-content; pgvector index. Digest feeds N4's readers next session.
-*Deps: N2, N11. Accept: facts re-derive deterministically from the tape; precision
-metadata present; reader consumes digest.*
+**N12 — Memory digests + trait abstraction.** Nightly job derives digest facts **from
+verbatim traces, from scratch — never by editing prior digests** (no
+retelling-entrenchment). Each fact carries attestation count, recency, outcome-verified
+flag; retrieval passes precision alongside content; pgvector index. Above the facts, a
+periodic reflection pass compresses many attested facts into a small set of generalized
+traits (exemplar→prototype), each trait carrying provenance pointers to the facts that
+support it and a precision inherited from theirs — so calibration transfers across
+adjacent situations instead of every domain re-attesting from scratch. Traits obey the
+same rule as facts: re-derived from the layer below, never incrementally edited. Digest
+(facts + traits) feeds N4's readers next session.
+*Deps: N2, N11. Accept: facts re-derive deterministically from the tape; traits cite
+their supporting facts; precision metadata present; reader consumes digest.*
 
 **N13 — "What I've learned about you" UI.** Renders θ movement (arm preferences, error
-bars shrinking) and digest facts weighted by precision (attested bold, single-mention
-faint). TS types generated from Pydantic JSON Schema — no hand-maintained mirrors.
-Includes the occasional retrospective card ("was that push right, knowing what
-happened?") as the gold-label source.
-*Deps: N11, N12. Accept: M3 — view grows across two real sessions; codegen in CI.*
+bars shrinking) and digest facts/traits weighted by precision (attested bold,
+single-mention faint). **Editable, not passive** — the negotiated-allocation half of
+transactive memory: the user can confirm a fact (becomes high-precision, user-attested),
+contest it (precision re-widens; the fact is marked disputed, but the verbatim tape is
+never deleted), or annotate it. Corrections are logged as first-class signals with
+provenance, so the night shift learns from the renegotiation itself. TS types generated
+from Pydantic JSON Schema — no hand-maintained mirrors. Includes the occasional
+retrospective card ("was that push right, knowing what happened?") as a gold-label
+source — but see N15/N16 for how those labels are contained.
+*Deps: N11, N12. Accept: M3 — view grows across two real sessions; a contested fact
+visibly loses precision and stops informing readers at full weight; codegen in CI.*
 
 ### Phase 4 — Night shift (`api/kairos/nightshift/`)
 
@@ -229,15 +246,25 @@ backward to pin outcomes on the arm choices that caused them (labeling pyramid t
 **N15 — Offline judge.** Tier 3: sample responses k times, cluster with an NLI model
 (semantic entropy), grade against the arm's rubric with a frontier model via OpenRouter.
 Judge output gated by agreement (kappa) with human labels from N13's cards before it
-feeds anything downstream.
-*Deps: N3, N14. Accept: judge runs on a night's traces; kappa computed and thresholded.*
+feeds anything downstream — **but retrospective cards are themselves audited first**:
+a retrospective label only counts as gold where it doesn't contradict tier-1/2 evidence
+on the same trace. Self-report is the most miscalibrated tier in the pyramid (a
+comfortable wrong answer rates "right" for the same reason idealization beats accuracy
+in relationships), so kappa against uncross-checked cards would re-import the exact bias
+the daytime architecture exists to avoid.
+*Deps: N3, N14. Accept: judge runs on a night's traces; kappa computed and thresholded;
+a card contradicting a tier-1 outcome is excluded from the gold set and logged.*
 
 **N16 — Refits + posterior recompute.** scikit-learn isotonic staircases refit per
 signal/model from labeled outcomes (falling back to Platt under data thresholds); bandit
 posteriors batch-recomputed from judged traces, correcting the day's provisional online
-updates; error bars re-widened where evidence proved misleading.
+updates; error bars re-widened where evidence proved misleading. Label weighting is
+explicit: where a retrospective label conflicts with behavioral signal on the same
+trace, the behavioral signal wins the refit and the retrospective label is discounted —
+and the conflict is *surfaced to the user* (the claim-vs-endorse gap is product surface,
+not noise to average away).
 *Deps: N5, N14, N15. Accept: M4 — before/after posterior diff is inspectable; staircase
-versions bump.*
+versions bump; a synthetic conflicting-label case demonstrably resolves toward behavior.*
 
 **N17 — Cron + labeling queue.** Railway cron service ordering N12 → N14 → N15 → N16;
 Braintrust for trace viewing + the weekly labeling queue; per-call token and latency
@@ -297,3 +324,9 @@ KAIROS_GAMMA_DEFAULT=0.3
 4. **Digests re-derive from the verbatim tape.** Never summarize a summary.
 5. **The model is never the sensor.** Uncertainty is measured by infrastructure around
    the model (scatter, staircases, outcomes), never by asking it to introspect.
+6. **Self-report never outranks the tape.** Retrospective labels are audited against
+   behavioral outcomes before they count as gold; where they conflict, behavior wins the
+   refit and the conflict is shown to the user rather than silently averaged.
+7. **The memory view is negotiated, not broadcast.** Users can confirm, contest, and
+   annotate what the system has attested about them; contests re-widen precision but the
+   verbatim tape is never rewritten.
