@@ -1,0 +1,104 @@
+# Engineering Rules
+
+## Working Agreement
+
+- If anything at all is unclear or ambiguous, ask a follow-up before proceeding. Never assume or spin wheels reasoning.
+- Minimal diffs: change only what's asked. No drive-by refactors or renames.
+- You can comment out code instead of removing it if it will likely be revisited. Put a comment above explaining why.
+
+---
+
+## Environment & Dependencies
+
+- Use `uv` for package management in all Python projects and backends.
+- Use `bun` for JS/TS package management.
+- Before setting up, installing, or copying `.env.example`, check whether an existing `.env` or `.venv` is already present.
+- Read from `.env` (if it exists) and pinpoint which variables still need to be filled in. Don't ask the user to list their variables.
+- When you add an env var, update `.env.example` in the same change.
+
+---
+
+## Configuration
+
+- Decouple configuration from source code using environment variables.
+- Validate config with type-safe dataclasses or Pydantic.
+- Nothing operationally tunable is hardcoded.
+
+---
+
+## Python — Structure & Style
+
+- **Classes vs. functions:** use classes for state-focused code (managing data that changes over time), plain functions for action-focused code (transforming inputs into outputs without preserving state).
+- Think ahead when designing classes — e.g. what happens when the database gets swapped out.
+- Follow DRY and SOLID. Follow best practices for Pydantic data structures.
+- Use generator expressions wherever possible.
+- Format and lint with `ruff`.
+
+### Docstrings
+
+- Google style (indentation-based blocks) on every function and class method: `Args`, `Returns`, `Raises`.
+- The `Raises` section names the probable/possible specific errors, even when the actual handling is generic.
+
+### Comments
+
+- Maximum 2 lines.
+- Write them only when the code itself doesn't convey *why* a decision was made — that's what comments have always been for.
+- It's fine to add these when first writing the code.
+
+---
+
+## Errors & Logging
+
+- Define a small custom exception hierarchy per module, even in prototypes. Generic `try`/`except` is fine; generic exception *types* aren't.
+- Use `logger.exception()` inside except blocks — it captures the traceback. Never `print`.
+- Log the error before the final line of the except block.
+- Log formatter must include `%(filename)s` (file name) or `%(pathname)s` (full path) so logs trace back to the module they came from.
+
+---
+
+## Async
+
+- Never block the event loop — no sync HTTP, file, or DB calls in an async path.
+- Batch where appropriate and when possible. Use semaphores thoughtfully. Second order think about potential bottlenecks given the reality of the async jobs/workloads.
+
+---
+
+## LLM & Agent Development
+
+- Model names, temperatures, and token limits live in config, never hardcoded.
+- Prompts live in versioned files, not inline strings.
+- Always use Pydantic structured output parsing when the LLM is producing anything other than a plain message. Check context7 for how to do this in the specific library.
+- Log tokens and latency per call.
+- Deterministic settings (temp 0, fixed seed where available) for anything used in evals.
+- Evals should be made from the ground up, starting with a small set of human-labeled examples. Use Braintrust for the eval platform/framework. Every "function" we use LLMs for (inputs -> outputs, or prompts) should have evals. Evals get their own dedicated folder in the project, alongside tests.
+
+---
+
+## Data Layer
+
+- Data access sits behind a repository interface.
+- Migrations via Alembic.
+- Do not be superfluous when creating fields in new schema tables. Only use jsonb data type if its actually appropriate. Consider whether NoSQL or S3 is better, considering we're developing AI-centered applications, and those work with unstructured data.
+- Never string-interpolated SQL.
+
+---
+
+## TypeScript & Frontend
+
+- TypeScript `strict: true`. No `any`.
+- Generate TS types from Pydantic-derived JSON Schema rather than hand-maintaining both sides.
+- Use shadcn/ui for frontend design unless otherwise specified.
+
+---
+
+## Testing & Verification
+
+- Do not write unit tests unless specifically asked. Linting, formatting, and compile checks are fine.
+- If testing involves anything remotely long-running (data processing, running LLMs), finish your work and then give the user instructions on how to run it — don't run it for them.
+
+---
+
+## Research/docs
+
+- If you don't already have context on how to implement something in a library or SDK, look it up via the context7 MCP rather than guessing.
+- If you find a paramter, field, feature, etc., in the library code or the docs, and you aren't 100% on what to set for that field, do deeper research on it and select a reasonable value, perhaps with a comment above it explaining why.
