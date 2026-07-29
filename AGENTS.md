@@ -102,3 +102,10 @@
 
 - If you don't already have context on how to implement something in a library or SDK, look it up via the context7 MCP rather than guessing.
 - If you find a paramter, field, feature, etc., in the library code or the docs, and you aren't 100% on what to set for that field, do deeper research on it and select a reasonable value, perhaps with a comment above it explaining why.
+
+-- 
+
+## Committing your work
+
+- For now, since its just 1 dev, push everything to the main branch. Do NOT make a new branch or PR.
+- As you code, carefully contemplate whether what you just did can be put into an atomic git commit. Commit your work atomically. If you have to revert or fix things, that can be another commit.
