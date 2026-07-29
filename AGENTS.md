@@ -95,6 +95,7 @@
 
 - Do not write unit tests unless specifically asked. Linting, formatting, and compile checks are fine.
 - If testing involves anything remotely long-running (data processing, running LLMs), finish your work and then give the user instructions on how to run it — don't run it for them.
+- After doing new changes (e.g. a plan DAG step or implementing a plan), tell the user what commands to run himself for the net-new code, how/where to check the output, and what the user should see.
 
 ---
 
