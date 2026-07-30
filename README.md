@@ -124,6 +124,54 @@ in-session signals (barge-in, rephrase, completion, first-audio) pointing at it.
 
 Both end with `all N* checks passed` and exit 0.
 
+### Memory layer (Phase 3)
+
+N12 re-derives three layers from the verbatim tape each run — facts (channel
+precision, verifiable-by-tape, embeddings), conditioned traits (base tendency +
+if-then exceptions from clustered contradictions), and a narrative that feeds only
+the system prompt and the Mirror, never the readers. First apply the migration,
+then verify with mocked LLM/embeddings (no keys needed):
+
+```bash
+cd api
+uv run alembic upgrade head
+uv run python scripts/verify_digest.py
+```
+
+`verify_digest.py` proves the behaviors that define N12: the same tape re-derives
+the same facts (never edits prior digests), stated + behavioral attestations
+accumulate per channel, *clustered* contradictions become an if-then exception
+while *diffuse* ones just haircut precision, evidence spread across contexts earns
+more precision than the same evidence in one context, a change-point demotes
+pre-shift evidence instead of deleting it, a broken commitment surfaces
+`broken_commitment` only on relevant turns, and a disputed fact stops feeding
+readers. Ends with `all N12 checks passed`.
+
+Run the actual derivation against real tape (needs `OPENROUTER_API_KEY` and a
+judge/digest model slug):
+
+```bash
+cd api
+uv run python scripts/run_digest.py                # every user with tape
+uv run python scripts/run_digest.py --user <uuid>  # one user
+```
+
+Or from the repo root: `make digest`. Each user logs a
+`digest user=... facts=N traits=N narrative=v...` summary line; the next
+conversation then retrieves those facts/traits per turn and puts the narrative in
+the system prompt.
+
+The three digest prompts have Braintrust evals over small human-labeled datasets —
+see [api/evals/README.md](api/evals/README.md):
+
+```bash
+cd api
+uv sync --group evals
+uv run braintrust eval evals/eval_fact_extraction.py
+uv run braintrust eval evals/eval_trait_reflection.py
+uv run braintrust eval evals/eval_narrative.py
+```
+
 ### Run
 
 Postgres plus two processes. Fill in `DAILY_API_KEY`, `DEEPGRAM_API_KEY`,
