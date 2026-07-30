@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { Button } from "@/components/ui/button";
 import { Orb } from "@/components/orb";
 import { TalkButton } from "@/components/talk-button";
@@ -58,6 +60,13 @@ export default function Home() {
           {session.phase === "connecting" ? "Connecting…" : "Start talking"}
         </Button>
       )}
+
+      <Link
+        href="/mirror"
+        className="text-xs text-neutral-500 underline-offset-4 hover:text-neutral-200 hover:underline"
+      >
+        What Kairos has learned about you →
+      </Link>
 
       {/* Kairos's voice; the remote audio track is attached here on arrival. */}
       <audio ref={session.audioRef} autoPlay playsInline />
