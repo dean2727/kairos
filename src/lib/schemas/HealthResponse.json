@@ -1,0 +1,19 @@
+{
+  "description": "Liveness answer.\n\nAttributes:\n    status: ``\"ok\"`` when the process is serving.\n    active_sessions: How many conversations are running right now.",
+  "properties": {
+    "status": {
+      "default": "ok",
+      "title": "Status",
+      "type": "string"
+    },
+    "active_sessions": {
+      "title": "Active Sessions",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "active_sessions"
+  ],
+  "title": "HealthResponse",
+  "type": "object"
+}

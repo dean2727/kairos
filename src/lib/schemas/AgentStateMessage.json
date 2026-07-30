@@ -1,0 +1,32 @@
+{
+  "$defs": {
+    "TurnState": {
+      "description": "Where the conversation is, as far as the agent knows.\n\nThe frontend's turn machine mirrors these states; ``deciding`` is its own\nstate because the decision layer runs between speech end and first audio,\nand hiding that would misrepresent what the system is doing.",
+      "enum": [
+        "idle",
+        "listening",
+        "deciding",
+        "speaking"
+      ],
+      "title": "TurnState",
+      "type": "string"
+    }
+  },
+  "description": "Agent to client: the turn state changed.",
+  "properties": {
+    "type": {
+      "const": "kairos.state",
+      "default": "kairos.state",
+      "title": "Type",
+      "type": "string"
+    },
+    "state": {
+      "$ref": "#/$defs/TurnState"
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "title": "AgentStateMessage",
+  "type": "object"
+}

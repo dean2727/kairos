@@ -12,28 +12,41 @@ interface TalkButtonProps {
 }
 
 /**
- * Hold to talk: pointer or spacebar, press and release, no toggling.
- *
- * A held button is an explicit turn boundary, which is the point — the agent
- * never has to guess whether a pause meant "still thinking" or "your turn".
+ * Toggle to talk: pointer or spacebar, press to open the mic, press again to
+ * close it. Explicit turn boundaries without requiring a held gesture.
  */
 export function TalkButton({ enabled, onStart, onEnd }: TalkButtonProps) {
-  const [held, setHeld] = useState(false);
-  const heldRef = useRef(false);
+  const [open, setOpen] = useState(false);
+  const openRef = useRef(false);
+  const togglingRef = useRef(false);
 
-  const press = useCallback(() => {
-    if (!enabled || heldRef.current) return;
-    heldRef.current = true;
-    setHeld(true);
-    void onStart();
-  }, [enabled, onStart]);
-
-  const release = useCallback(() => {
-    if (!heldRef.current) return;
-    heldRef.current = false;
-    setHeld(false);
+  const closeMic = useCallback(() => {
+    if (!openRef.current) return;
+    openRef.current = false;
+    setOpen(false);
     void onEnd();
   }, [onEnd]);
+
+  const toggle = useCallback(() => {
+    if (!enabled || togglingRef.current) return;
+    togglingRef.current = true;
+    try {
+      if (openRef.current) {
+        openRef.current = false;
+        setOpen(false);
+        void onEnd();
+      } else {
+        openRef.current = true;
+        setOpen(true);
+        void onStart();
+      }
+    } finally {
+      // Ignore a second click that arrives in the same frame as the first.
+      queueMicrotask(() => {
+        togglingRef.current = false;
+      });
+    }
+  }, [enabled, onEnd, onStart]);
 
   useEffect(() => {
     const isTyping = (target: EventTarget | null): boolean =>
@@ -43,40 +56,27 @@ export function TalkButton({ enabled, onStart, onEnd }: TalkButtonProps) {
     const down = (event: KeyboardEvent) => {
       if (event.code !== "Space" || event.repeat || isTyping(event.target)) return;
       event.preventDefault();
-      press();
+      toggle();
     };
-    const up = (event: KeyboardEvent) => {
-      if (event.code !== "Space") return;
-      event.preventDefault();
-      release();
-    };
-    // A tab-away mid-turn should end the turn, not leave the mic open.
-    const blur = () => release();
 
     window.addEventListener("keydown", down);
-    window.addEventListener("keyup", up);
-    window.addEventListener("blur", blur);
     return () => {
       window.removeEventListener("keydown", down);
-      window.removeEventListener("keyup", up);
-      window.removeEventListener("blur", blur);
     };
-  }, [press, release]);
+  }, [toggle]);
 
+  // If the session drops the control (error / disconnect), close a live mic.
   useEffect(() => {
-    if (!enabled) release();
-  }, [enabled, release]);
+    if (!enabled) closeMic();
+  }, [closeMic, enabled]);
 
   return (
     <button
       type="button"
       disabled={!enabled}
-      aria-pressed={held}
-      aria-label="Hold to talk"
-      onPointerDown={press}
-      onPointerUp={release}
-      onPointerCancel={release}
-      onPointerLeave={release}
+      aria-pressed={open}
+      aria-label={open ? "Stop talking" : "Start talking"}
+      onClick={toggle}
       onContextMenu={(event) => event.preventDefault()}
       className={cn(
         "flex h-16 w-16 select-none items-center justify-center rounded-full border transition-all",
@@ -85,7 +85,7 @@ export function TalkButton({ enabled, onStart, onEnd }: TalkButtonProps) {
         enabled
           ? "border-white/20 bg-white/10 text-white hover:bg-white/20"
           : "cursor-not-allowed border-white/5 bg-white/5 text-white/30",
-        held && "scale-95 border-emerald-300/60 bg-emerald-400/20 text-emerald-100",
+        open && "scale-95 border-emerald-300/60 bg-emerald-400/20 text-emerald-100",
       )}
     >
       <Mic className="h-6 w-6" />

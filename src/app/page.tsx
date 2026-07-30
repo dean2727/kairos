@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Orb } from "@/components/orb";
 import { TalkButton } from "@/components/talk-button";
 import { useKairosSession } from "@/hooks/use-kairos-session";
-import { canTalk, isConnected, phaseLabel } from "@/lib/turn-machine";
+import { isConnected, isTalkControlEnabled, phaseLabel } from "@/lib/turn-machine";
 
 export default function Home() {
   const session = useKairosSession();
@@ -16,7 +16,7 @@ export default function Home() {
       <header className="text-center">
         <h1 className="font-heading text-2xl tracking-tight">Kairos</h1>
         <p className="mt-1 text-sm text-neutral-400">
-          One conversation at a time. Hold to speak, let go to be answered.
+          One conversation at a time. Press to speak, press again to be answered.
         </p>
       </header>
 
@@ -32,12 +32,13 @@ export default function Home() {
       {connected ? (
         <div className="flex flex-col items-center gap-4">
           <TalkButton
-            enabled={canTalk(machine)}
+            enabled={isTalkControlEnabled(machine)}
             onStart={session.startTalking}
             onEnd={session.stopTalking}
           />
           <p className="text-xs text-neutral-500">
-            Hold the button or the spacebar. Speak over Kairos to cut it off.
+            Press the button or spacebar to talk. Press again when you are done.
+            Speak over Kairos to cut it off.
           </p>
           <Button
             variant="ghost"
