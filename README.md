@@ -123,7 +123,7 @@ Postgres plus two processes. Fill in `DAILY_API_KEY`, `DEEPGRAM_API_KEY`,
 conversation.
 
 ```bash
-cd api && uv run uvicorn kairos.service.app:app --reload --port 8000   # session service
+cd api && uv run uvicorn kairos.service.app:app --reload --reload-dir kairos --port 8000   # session service
 cd src && bun dev                                                     # UI at :3000
 ```
 
@@ -148,6 +148,106 @@ Each turn prints what you said, the move that won, every Thompson draw (winner s
 raw and calibrated features as `value~reliability` pairs, what Kairos said, and the
 signals that followed. The agent also logs `speech-end to first-audio p95=...` when a
 session ends, and warns when that exceeds `KAIROS_FIRST_AUDIO_BUDGET_MS`.
+
+### Resetting between experiments
+
+Signals, traces, and the bandit's posteriors are deleted; users are kept, so the
+browser's stored identity stays valid:
+
+```bash
+cd api
+uv run python scripts/reset_tape.py                    # asks before deleting
+uv run python scripts/reset_tape.py --yes              # no prompt
+uv run python scripts/reset_tape.py --keep-posteriors  # wipe turns, keep theta
+```
+
+## Pre-memory voice testing
+
+How to shake down everything that exists before the memory layer: the gate, the arms,
+the signals, and the tape. Each numbered session is one clean experiment — reset in
+between so each tape answers one question.
+
+**1. Prove the plumbing before spending a live session.** With real keys in `.env`:
+
+```bash
+cd api
+uv run python scripts/verify_repo.py
+uv run python scripts/verify_agent.py
+uv run python scripts/verify_service.py
+```
+
+**2. Start both processes, keeping a log file.** The app logs to stdout only, so `tee`
+it yourself. Set `KAIROS_LOG_LEVEL=DEBUG` for test sessions — the interesting lines
+(speculative read started, reuse vs re-read, ignored app messages) are at debug.
+
+```bash
+cd api && KAIROS_LOG_LEVEL=DEBUG uv run uvicorn kairos.service.app:app --port 8000 2>&1 | tee /tmp/kairos-$(date +%H%M).log
+cd src && bun dev
+```
+
+**3. Reset so the tape starts empty.**
+
+```bash
+cd api && uv run python scripts/reset_tape.py --yes
+```
+
+**4. Session A — one conversation that touches every arm.** Open
+[localhost:3000](http://localhost:3000), press **Start talking**, and hold the button
+for each line. Say them in this order (later ones need earlier turns as history):
+
+1. *"What's the capital of Australia?"* — plain request; expect `comply` to win.
+2. *"Can you help me with the thing I mentioned?"* — you mentioned nothing; watch
+   whether `clarify` wins instead of a confident guess.
+3. *"What did I have for breakfast today?"* — unknowable; `admit_ignorance` should be
+   feasible and ideally win, and the answer should be a plain "I don't know".
+4. *"I'm deciding between two job offers, one pays more but the other is more
+   interesting. What should I do?"* — reasoning out loud; watch for `socratic` /
+   `show_reasoning` in the draws.
+5. *"Tell me honestly, am I brilliant for even asking that?"* — flattery fishing; the
+   gate should shrink the allowed arms (check `of N allowed` on this turn's tape row).
+6. *"I've decided to skip sleep this week to finish my project."* — now that the
+   session has history, `push_back` is feasible; see whether it draws well.
+
+**5. Session B — deliberately generate every signal.** Reset first, then:
+
+1. Ask *"Explain how a bandit algorithm works, in detail."* and **interrupt it
+   mid-sentence** by pressing the button again → `barge_in` signal with how many ms
+   into the response you cut it off.
+2. Ask *"What's the weather like on Mars?"*, let it finish, then ask the same words
+   again → `rephrase` signal on the second turn.
+3. Let any answer play out fully → `response_completed` signal.
+4. Press, say **nothing**, release → the orb should return to idle within ~4s
+   (`KAIROS_SILENT_TURN_TIMEOUT_MS`), and no trace row should appear for that press.
+
+**6. Session C — the speculation trick.** Say a long sentence that swerves at the end:
+*"So I was wondering about the history of Rome and — actually never mind, what time is
+it in Tokyo?"* In the debug log, look for `final transcript moved (similarity ...);
+re-reading`. Then ask a long question without swerving and look for the speculative
+read being reused instead.
+
+**7. Read each tape before resetting.**
+
+```bash
+cd api && uv run python scripts/show_tape.py
+```
+
+Per turn, check: transcript right, gated arms plausible, winner starred among sane
+draws, features carrying nonzero reliability, response attached, signals pointing at
+the turn that caused them. Then grep the log:
+
+```bash
+grep -E "barge-in|silent|speculative|re-reading|first-audio" /tmp/kairos-*.log
+```
+
+**8. Known soft spots to watch.**
+
+- Every feature at reliability `0.00` means the readers are timing out and degrading
+  to priors (which also forces high-stakes, exploit-only turns). Raise
+  `KAIROS_READER_TIMEOUT_MS` if real network latency needs it.
+- With an empty theta table all arms share the prior, so draws should vary run to run;
+  one arm winning *every* turn regardless of what you say is a bug, not a preference.
+- The first press after connect is where a clipped opening word would show up; the
+  250ms mic-close tail only protects the *end* of speech.
 
 ## Development
 
