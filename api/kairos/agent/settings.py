@@ -48,6 +48,9 @@ class AgentSettings(BaseSettings):
         first_audio_budget_ms: Speech-end to first-audio target; exceeding it
             logs a warning with the measured value.
         idle_timeout_s: Seconds of silence after which the session ends itself.
+        greeting: Line spoken on join. Empty by default: an opening line is a
+            performance, and the agent has nothing to say before it is spoken
+            to.
     """
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
@@ -73,6 +76,7 @@ class AgentSettings(BaseSettings):
     )
     first_audio_budget_ms: int = Field(1200, validation_alias="KAIROS_FIRST_AUDIO_BUDGET_MS")
     idle_timeout_s: int = Field(300, validation_alias="KAIROS_SESSION_IDLE_TIMEOUT_S")
+    greeting: str = Field("", validation_alias="KAIROS_GREETING")
 
 
 @lru_cache

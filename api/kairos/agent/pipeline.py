@@ -148,8 +148,8 @@ async def run_session(
         corpus: Sensei corpus override for the decision layer.
         reader_client: Reader LLM client override (inject a mock in tests).
         model_slug: Calibration namespace override for the readers.
-        greeting: Optional line spoken on join. Empty or ``None`` means the
-            agent waits to be spoken to.
+        greeting: Line spoken on join, overriding the configured one. Empty
+            means the agent waits to be spoken to.
 
     Raises:
         kairos.config.ConfigError: If required settings are missing.
@@ -158,6 +158,7 @@ async def run_session(
     agent = settings or agent_settings()
     keys = voice or voice_settings()
     llm_settings = models or openrouter_settings()
+    opening = agent.greeting if greeting is None else greeting
 
     transport = DailyTransport(
         session.room_url,
@@ -250,8 +251,8 @@ async def run_session(
             Exception: Never; a failed greeting must not end the call.
         """
         logger.info("participant joined session %s: %s", session.session_id, participant.get("id"))
-        if greeting and greeting.strip():
-            await worker.queue_frame(TTSSpeakFrame(greeting.strip()))
+        if opening.strip():
+            await worker.queue_frame(TTSSpeakFrame(opening.strip()))
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(_transport: DailyTransport, participant: dict) -> None:
