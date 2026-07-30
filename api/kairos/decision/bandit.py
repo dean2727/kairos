@@ -282,6 +282,33 @@ async def record_outcome(
     return updated
 
 
+def _pick_winner(draws: dict[str, float], rng: np.random.Generator) -> str:
+    """Choose the highest draw, breaking exact ties at random.
+
+    ``max`` on a nine-way tie of zeros always returns the first arm in the
+    dict — which is ``comply`` — and that made every degraded turn look like a
+    real preference for complying. A fair coin among the tied arms keeps the
+    failure visible as noise rather than a fake policy.
+
+    Args:
+        draws: Score per feasible arm.
+        rng: Generator used to break ties.
+
+    Returns:
+        The winning arm name.
+
+    Raises:
+        ValueError: If ``draws`` is empty.
+    """
+    if not draws:
+        raise ValueError("cannot pick a winner from an empty draw set")
+    best = max(draws.values())
+    tied = [arm for arm, value in draws.items() if value == best]
+    if len(tied) == 1:
+        return tied[0]
+    return tied[int(rng.integers(len(tied)))]
+
+
 def _resolve_rng(rng: np.random.Generator | None, seed: int | None) -> np.random.Generator:
     """Resolve the generator to sample with.
 
@@ -357,7 +384,7 @@ async def choose_arm(
         theta = mean if high_stakes else _sample_theta(mean, cov, generator)
         draws[arm] = float(x @ theta)
 
-    chosen = max(draws, key=draws.__getitem__)
+    chosen = _pick_winner(draws, generator)
 
     # Probability floor: every feasible arm keeps a minimum chance of being
     # tried — but never on high-stakes turns, where errors are expensive.

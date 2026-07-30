@@ -69,7 +69,7 @@ class BanditSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
 
-    reader_timeout_ms: int = Field(250, validation_alias="KAIROS_READER_TIMEOUT_MS")
+    reader_timeout_ms: int = Field(2000, validation_alias="KAIROS_READER_TIMEOUT_MS")
     gamma_default: float = Field(0.3, validation_alias="KAIROS_GAMMA_DEFAULT")
     exploration_floor: float = Field(0.02, validation_alias="KAIROS_EXPLORATION_FLOOR")
 

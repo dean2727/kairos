@@ -263,7 +263,8 @@ grep -E "barge-in|silent|speculative|re-reading|first-audio" api/logs/kairos.log
 
 - Every feature at reliability `0.00` means the readers are timing out and degrading
   to priors (which also forces high-stakes, exploit-only turns). Raise
-  `KAIROS_READER_TIMEOUT_MS` if real network latency needs it.
+  `KAIROS_READER_TIMEOUT_MS` if real network latency needs it — the default is
+  2000ms because speculative reads run during speech, not after.
 - With an empty theta table all arms share the prior, so draws should vary run to run;
   one arm winning *every* turn regardless of what you say is a bug, not a preference.
 - The first press after connect is where a clipped opening word would show up; the
