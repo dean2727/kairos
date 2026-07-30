@@ -18,6 +18,8 @@ const eslintConfig = [
       "out/**",
       "build/**",
       "next-env.d.ts",
+      // Generated from the API's Pydantic schemas; fix the models, not these.
+      "lib/generated/**",
     ],
   },
 ];

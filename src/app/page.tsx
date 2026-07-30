@@ -1,103 +1,65 @@
-import Image from "next/image";
+"use client";
+
+import { Button } from "@/components/ui/button";
+import { Orb } from "@/components/orb";
+import { TalkButton } from "@/components/talk-button";
+import { useKairosSession } from "@/hooks/use-kairos-session";
+import { canTalk, isConnected, phaseLabel } from "@/lib/turn-machine";
 
 export default function Home() {
-  return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+  const session = useKairosSession();
+  const machine = { phase: session.phase, message: session.message };
+  const connected = isConnected(machine);
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+  return (
+    <main className="flex min-h-screen flex-col items-center justify-center gap-10 bg-neutral-950 px-6 text-neutral-100">
+      <header className="text-center">
+        <h1 className="font-heading text-2xl tracking-tight">Kairos</h1>
+        <p className="mt-1 text-sm text-neutral-400">
+          One conversation at a time. Hold to speak, let go to be answered.
+        </p>
+      </header>
+
+      <Orb phase={session.phase} />
+
+      <div className="flex flex-col items-center gap-3" aria-live="polite">
+        <p className="text-sm text-neutral-300">{phaseLabel(machine)}</p>
+        {session.phase === "error" && session.message ? (
+          <p className="max-w-sm text-center text-xs text-rose-300">{session.message}</p>
+        ) : null}
+      </div>
+
+      {connected ? (
+        <div className="flex flex-col items-center gap-4">
+          <TalkButton
+            enabled={canTalk(machine)}
+            onStart={session.startTalking}
+            onEnd={session.stopTalking}
+          />
+          <p className="text-xs text-neutral-500">
+            Hold the button or the spacebar. Speak over Kairos to cut it off.
+          </p>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-neutral-400 hover:text-neutral-100"
+            onClick={session.disconnect}
           >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+            End conversation
+          </Button>
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
+      ) : (
+        <Button
+          size="lg"
+          onClick={session.connect}
+          disabled={session.phase === "connecting"}
         >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
-    </div>
+          {session.phase === "connecting" ? "Connecting…" : "Start talking"}
+        </Button>
+      )}
+
+      {/* Kairos's voice; the remote audio track is attached here on arrival. */}
+      <audio ref={session.audioRef} autoPlay playsInline />
+    </main>
   );
 }

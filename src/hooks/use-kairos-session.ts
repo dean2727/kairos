@@ -1,0 +1,161 @@
+"use client";
+
+import Daily, {
+  type DailyCall,
+  type DailyEventObjectAppMessage,
+  type DailyEventObjectFatalError,
+  type DailyEventObjectTrack,
+} from "@daily-co/daily-js";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+
+import { createSession, readUserToken, SessionRequestError, storeUserToken } from "@/lib/api";
+import type { AgentStateMessage, TurnState } from "@/lib/generated/AgentStateMessage";
+import type { PushToTalkMessage } from "@/lib/generated/PushToTalkMessage";
+import type { SessionResponse } from "@/lib/generated/SessionResponse";
+import { initialTurnState, turnReducer, type TurnMachineState } from "@/lib/turn-machine";
+
+/**
+ * How long the microphone stays open after the button is released, so the tail
+ * of the last word reaches the transcriber before the track goes quiet.
+ */
+const MIC_CLOSE_DELAY_MS = 250;
+
+const AGENT_STATES: ReadonlySet<string> = new Set<TurnState>([
+  "idle",
+  "listening",
+  "deciding",
+  "speaking",
+]);
+
+function isAgentStateMessage(data: unknown): data is AgentStateMessage {
+  if (typeof data !== "object" || data === null) return false;
+  const record = data as Record<string, unknown>;
+  return (
+    record.type === "kairos.state" &&
+    typeof record.state === "string" &&
+    AGENT_STATES.has(record.state)
+  );
+}
+
+export interface KairosSession extends TurnMachineState {
+  session: SessionResponse | null;
+  /** Attach this to an <audio> element so Kairos can be heard. */
+  audioRef: React.RefObject<HTMLAudioElement | null>;
+  connect: () => Promise<void>;
+  disconnect: () => Promise<void>;
+  startTalking: () => Promise<void>;
+  stopTalking: () => Promise<void>;
+}
+
+/**
+ * Owns the Daily call, the push-to-talk microphone, and the turn machine.
+ *
+ * Turn boundaries are explicit: the microphone is closed except while the
+ * button is held, and each edge is sent to the agent as an app message, which
+ * is what makes endpointing deterministic on the server.
+ */
+export function useKairosSession(): KairosSession {
+  const [state, dispatch] = useReducer(turnReducer, initialTurnState);
+  const [session, setSession] = useState<SessionResponse | null>(null);
+  const callRef = useRef<DailyCall | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const micCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const teardown = useCallback(async () => {
+    if (micCloseTimer.current) clearTimeout(micCloseTimer.current);
+    micCloseTimer.current = null;
+    const call = callRef.current;
+    callRef.current = null;
+    if (!call) return;
+    await call.leave();
+    await call.destroy();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      void teardown();
+    };
+  }, [teardown]);
+
+  const connect = useCallback(async () => {
+    if (callRef.current) return;
+    dispatch({ kind: "connecting" });
+    try {
+      const created = await createSession(readUserToken());
+      storeUserToken(created.user_token);
+      setSession(created);
+
+      const call = Daily.createCallObject({
+        subscribeToTracksAutomatically: true,
+        startVideoOff: true,
+      });
+      callRef.current = call;
+
+      call.on("app-message", (event?: DailyEventObjectAppMessage) => {
+        if (event && isAgentStateMessage(event.data)) {
+          dispatch({ kind: "agent", state: event.data.state });
+        }
+      });
+      call.on("track-started", (event?: DailyEventObjectTrack) => {
+        if (!event || event.track.kind !== "audio" || event.participant?.local !== false) return;
+        const element = audioRef.current;
+        if (!element) return;
+        element.srcObject = new MediaStream([event.track]);
+        void element.play();
+      });
+      call.on("left-meeting", () => dispatch({ kind: "left" }));
+      call.on("error", (event?: DailyEventObjectFatalError) => {
+        dispatch({ kind: "failed", message: event?.errorMsg ?? "The call dropped." });
+      });
+
+      await call.join({ url: created.room_url, token: created.token });
+      // The mic is acquired at join so the first press is instant, then closed:
+      // push-to-talk means Kairos hears nothing until it is invited to.
+      await call.setLocalAudio(false);
+      dispatch({ kind: "connected" });
+    } catch (cause) {
+      await teardown();
+      const message =
+        cause instanceof SessionRequestError
+          ? cause.message
+          : "Could not join the room. Check microphone permissions.";
+      dispatch({ kind: "failed", message });
+    }
+  }, [teardown]);
+
+  const disconnect = useCallback(async () => {
+    await teardown();
+    setSession(null);
+    dispatch({ kind: "left" });
+  }, [teardown]);
+
+  const sendPushToTalk = useCallback((next: PushToTalkMessage["state"]) => {
+    const message: PushToTalkMessage = { type: "kairos.ptt", state: next };
+    callRef.current?.sendAppMessage(message, "*");
+  }, []);
+
+  const startTalking = useCallback(async () => {
+    const call = callRef.current;
+    if (!call) return;
+    if (micCloseTimer.current) {
+      clearTimeout(micCloseTimer.current);
+      micCloseTimer.current = null;
+    }
+    dispatch({ kind: "talk-start" });
+    await call.setLocalAudio(true);
+    sendPushToTalk("down");
+  }, [sendPushToTalk]);
+
+  const stopTalking = useCallback(async () => {
+    const call = callRef.current;
+    if (!call) return;
+    dispatch({ kind: "talk-end" });
+    sendPushToTalk("up");
+    micCloseTimer.current = setTimeout(() => {
+      void call.setLocalAudio(false);
+      micCloseTimer.current = null;
+    }, MIC_CLOSE_DELAY_MS);
+  }, [sendPushToTalk]);
+
+  return { ...state, session, audioRef, connect, disconnect, startTalking, stopTalking };
+}
