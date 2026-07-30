@@ -136,6 +136,8 @@ cd api && uv run uvicorn kairos.service.app:app --reload --reload-dir kairos --p
 cd src && bun dev                                                     # UI at :3000
 ```
 
+Or from the repo root, in two terminals: `make api` and `make web`.
+
 Then open [localhost:3000](http://localhost:3000), press **Start talking**, and press the
 button (or the spacebar) to speak — press again when you are done. No need to hold it
 down. The orb reflects the turn machine: idle → listening → deciding → speaking.
