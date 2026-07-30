@@ -1,4 +1,4 @@
-.PHONY: api web reset-tape show-tape
+.PHONY: api web reset-tape show-tape digest
 
 # PYTHONPATH mirrors api/.envrc. Needed for `uv run python scripts/...` because
 # those put scripts/ on sys.path[0], and the editable .pth is often UF_HIDDEN
@@ -17,3 +17,6 @@ reset-tape:
 
 show-tape:
 	cd api && PYTHONPATH=$$PWD uv run python scripts/show_tape.py
+
+digest:
+	cd api && PYTHONPATH=$$PWD uv run python scripts/run_digest.py
