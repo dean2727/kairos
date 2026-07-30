@@ -5,6 +5,7 @@
 - If anything at all is unclear or ambiguous, ask a follow-up before proceeding. Never assume or spin wheels reasoning.
 - Minimal diffs: change only what's asked. No drive-by refactors or renames.
 - You can comment out code instead of removing it if it will likely be revisited. Put a comment above explaining why.
+- ALWAYS try to just directly answeer the user's follow up question. For example, if the module isnt found, its probably because PYTHONPATH isnt set. You dont have to go searching context7 for simple questions where the user needs reminders of how things work. You can probably rely on your knowledge. Only search via MCP or grep through code if you truly dont know.
 
 ---
 
@@ -15,6 +16,7 @@
 - Before setting up, installing, or copying `.env.example`, check whether an existing `.env` or `.venv` is already present.
 - Read from `.env` (if it exists) and pinpoint which variables still need to be filled in. Don't ask the user to list their variables.
 - When you add an env var, update `.env.example` in the same change.
+- User uses bash terminals, NOT zsh. So look at, refer to, or edit .bashrc instead of .zshrc
 
 ---
 
@@ -103,6 +105,7 @@
 
 - If you don't already have context on how to implement something in a library or SDK, look it up via the context7 MCP rather than guessing.
 - If you find a paramter, field, feature, etc., in the library code or the docs, and you aren't 100% on what to set for that field, do deeper research on it and select a reasonable value, perhaps with a comment above it explaining why.
+- If you are Cursor Cloud, invoke the `find-cross-session-memory` skill when looking at long-term memory.
 
 -- 
 
