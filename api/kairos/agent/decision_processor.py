@@ -1,10 +1,11 @@
 """The decision layer on the speech path (N9).
 
 Readers fire speculatively while the user is still talking, so by the time the
-final transcript lands the answer is usually already in hand. On the final, the
-speculative read is reused when the words did not materially move and re-run
-when they did — the whole point being that the winning playbook is chosen
-before the main model is dispatched, not bolted on after.
+mic closes the answer is usually already in hand. Deepgram may emit several
+"final" transcripts for one utterance; this processor accumulates them and
+decides once — after the talk toggle closes and the same aggregation window
+the user aggregator uses — so the tape records one row per thing said, not one
+row per pause.
 
 The chosen playbook reaches the model as a system-instruction delta, which
 leaves the conversation history untouched: each turn gets its own move without
@@ -24,6 +25,8 @@ from pipecat.frames.frames import (
     LLMUpdateSettingsFrame,
     TextFrame,
     TranscriptionFrame,
+    UserStartedSpeakingFrame,
+    UserStoppedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.settings import LLMSettings
@@ -39,6 +42,11 @@ from kairos.repository import Repository, RepositoryError
 from kairos.sensei import SenseiCorpus
 
 logger = logging.getLogger(__name__)
+
+_MS_PER_S = 1000.0
+
+# Arms that count as a challenge for the autonomy gate (constitution rule 5).
+_CHALLENGE_ARMS = frozenset({"push_back"})
 
 
 @dataclass
@@ -104,9 +112,19 @@ class DecisionProcessor(FrameProcessor):
         self._rephrase_count = 0
         self._previous_transcript = ""
         self._speculation: _Speculation | None = None
+        self._pending_parts: list[str] = []
+        self._finalize_task: asyncio.Task | None = None
+        self._listening = False
+        self._held_stop: tuple[Frame, FrameDirection] | None = None
+        # Set after a push_back turn so later turns can close the matter.
+        self._challenge_rejected = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
-        """Speculate on interims, decide on finals, forward everything.
+        """Accumulate finals, settle once per closed mic turn, forward everything.
+
+        The user-stopped frame is held until the turn is decided, so the
+        aggregator's end-of-turn (and the LLM dispatch it triggers) cannot race
+        ahead of the playbook delta.
 
         Args:
             frame: The frame to process.
@@ -117,12 +135,122 @@ class DecisionProcessor(FrameProcessor):
         """
         await super().process_frame(frame, direction)
 
+        if isinstance(frame, UserStartedSpeakingFrame):
+            await self._on_turn_opened()
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, InterimTranscriptionFrame):
             self._maybe_speculate(frame.text)
-        elif isinstance(frame, TranscriptionFrame):
-            await self._settle_turn(frame)
+            await self.push_frame(frame, direction)
+            return
+        if isinstance(frame, TranscriptionFrame):
+            await self._on_final(frame)
+            await self.push_frame(frame, direction)
+            return
+        if isinstance(frame, UserStoppedSpeakingFrame):
+            await self._hold_stop_until_settled(frame, direction)
+            return
 
         await self.push_frame(frame, direction)
+
+    async def _on_turn_opened(self) -> None:
+        """Start a new listening window, settling any unfinished prior turn first.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        if self._finalize_task is not None or self._pending_parts or self._held_stop is not None:
+            await self._cancel_finalize()
+            await self._settle_turn()
+            await self._release_held_stop()
+        self._listening = True
+
+    async def _on_final(self, frame: TranscriptionFrame) -> None:
+        """Fold one Deepgram final into the open utterance without settling yet.
+
+        Args:
+            frame: The final transcription frame.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        self._timing.observe_transcript(frame)
+        text = frame.text.strip()
+        if text:
+            self._pending_parts.append(text)
+        if self._held_stop is not None:
+            # A late final arrived while the stop was held — wait again so it joins.
+            held_frame, held_direction = self._held_stop
+            await self._hold_stop_until_settled(held_frame, held_direction)
+
+    async def _hold_stop_until_settled(self, frame: Frame, direction: FrameDirection) -> None:
+        """Wait out late finals, decide, then release the stop downstream.
+
+        Args:
+            frame: The user-stopped frame to hold.
+            direction: Direction it should eventually travel.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        self._listening = False
+        await self._cancel_finalize()
+        self._held_stop = (frame, direction)
+        delay = self._settings.turn_stop_aggregation_ms / _MS_PER_S
+        self._finalize_task = self.create_task(
+            self._finalize_then_release_stop(delay), "finalize_turn"
+        )
+
+    async def _finalize_then_release_stop(self, delay_s: float) -> None:
+        """Collect late finals, settle, then let the aggregator see the stop.
+
+        Args:
+            delay_s: How long to wait for late finals (mirrors the aggregator).
+
+        Raises:
+            asyncio.CancelledError: When a newer turn cancels this settle.
+        """
+        try:
+            await asyncio.sleep(delay_s)
+        except asyncio.CancelledError:
+            raise
+        self._finalize_task = None
+        await self._settle_turn()
+        await self._release_held_stop()
+
+    async def _release_held_stop(self) -> None:
+        """Forward a held user-stopped frame, if one is waiting.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        held = self._held_stop
+        self._held_stop = None
+        if held is not None:
+            frame, direction = held
+            await self.push_frame(frame, direction)
+
+    async def _cancel_finalize(self) -> None:
+        """Cancel a pending settle, if one is waiting.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        task = self._finalize_task
+        self._finalize_task = None
+        if task is not None:
+            await self.cancel_task(task)
+
+    def _joined_transcript(self) -> str:
+        """Join the finals collected for the open utterance.
+
+        Returns:
+            The utterance text, or an empty string when nothing was said.
+
+        Raises:
+            TypeError: If a pending part is not a string.
+        """
+        return " ".join(part for part in self._pending_parts if part)
 
     def _reader_input(self, transcript: str, rephrase_rate: float) -> ReaderInput:
         """Assemble what the readers may inspect for this turn.
@@ -150,6 +278,31 @@ class DecisionProcessor(FrameProcessor):
             baselines=self._timing.baselines(),
         )
 
+    def _relationship(self) -> RelationshipState:
+        """Build the non-measured gate inputs for this turn.
+
+        ``broken_commitment`` stays False until the memory layer can attest a
+        commitment; logging that keeps the unwired input from looking measured.
+
+        Returns:
+            The turn's :class:`RelationshipState`.
+
+        Raises:
+            pydantic.ValidationError: If a field cannot be coerced.
+        """
+        state = RelationshipState(
+            has_stated_history=self._turn_index > 0,
+            challenge_rejected=self._challenge_rejected,
+            broken_commitment=False,
+        )
+        logger.debug(
+            "relationship inputs: has_stated_history=%s challenge_rejected=%s "
+            "broken_commitment=False (unwired until memory)",
+            state.has_stated_history,
+            state.challenge_rejected,
+        )
+        return state
+
     def _request(self, transcript: str, rephrase_rate: float) -> DecisionRequest:
         """Build the decision request for one read of this turn.
 
@@ -168,9 +321,7 @@ class DecisionProcessor(FrameProcessor):
             session_id=self._session_id,
             turn_index=self._turn_index,
             turn=self._reader_input(transcript, rephrase_rate),
-            # Nothing is remembered across sessions yet, so a challenge can only
-            # be grounded in what this conversation has already established.
-            relationship=RelationshipState(has_stated_history=self._turn_index > 0),
+            relationship=self._relationship(),
         )
 
     async def _decide(self, transcript: str, rephrase_rate: float) -> Decision:
@@ -249,6 +400,17 @@ class DecisionProcessor(FrameProcessor):
         """
         return (self._rephrase_count + int(current_is_rephrase)) / (self._turn_index + 1)
 
+    async def _cancel_speculation(self) -> None:
+        """Drop an in-flight speculative read, if any.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        speculation = self._speculation
+        self._speculation = None
+        if speculation is not None:
+            await self.cancel_task(speculation.task)
+
     async def _resolve(self, transcript: str, rephrase_rate: float) -> Decision | None:
         """Get the decision for a settled transcript, reusing the bet if it held.
 
@@ -281,17 +443,19 @@ class DecisionProcessor(FrameProcessor):
             logger.exception("decision failed; continuing on the previous system prompt")
             return None
 
-    async def _settle_turn(self, frame: TranscriptionFrame) -> None:
-        """Decide the turn a final transcript closes, and record it.
-
-        Args:
-            frame: The final transcription frame.
+    async def _settle_turn(self) -> None:
+        """Decide the closed utterance once, and record it.
 
         Raises:
             asyncio.CancelledError: If the pipeline is shutting down.
         """
-        self._timing.observe_transcript(frame)
-        transcript = frame.text
+        transcript = self._joined_transcript()
+        self._pending_parts = []
+        if not transcript:
+            await self._cancel_speculation()
+            logger.debug("closed turn had no transcript; nothing to decide")
+            return
+
         is_rephrase = self._is_rephrase(transcript)
         rephrase_rate = self._rephrase_rate(is_rephrase)
 
@@ -309,6 +473,9 @@ class DecisionProcessor(FrameProcessor):
                 FrameDirection.DOWNSTREAM,
             )
             await self._record(decision, transcript, is_rephrase)
+            if decision.chosen_arm in _CHALLENGE_ARMS:
+                # Subsequent turns may not repeat this challenge as pressure.
+                self._challenge_rejected = True
 
         self._turn_index += 1
         self._rephrase_count += int(is_rephrase)
@@ -341,6 +508,18 @@ class DecisionProcessor(FrameProcessor):
         self._recorder.bind(settled.trace_id)
         if is_rephrase:
             await self._recorder.on_rephrase(word_similarity(self._previous_transcript, transcript))
+
+    async def cleanup(self) -> None:
+        """Settle any leftover utterance before the processor goes away.
+
+        Raises:
+            asyncio.CancelledError: If teardown is itself cancelled.
+        """
+        await self._cancel_finalize()
+        if self._pending_parts:
+            await self._settle_turn()
+        await self._release_held_stop()
+        await super().cleanup()
 
 
 class ResponseRecorder(FrameProcessor):

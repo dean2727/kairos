@@ -24,11 +24,12 @@ Checks:
        leaving it waiting on an answer that is never coming.
     8. Readers fire speculatively on interims and the bet is reused when the
        final transcript did not materially move — one read, not two — with the
-       settle time far under a cold read.
-    9. A materially different final re-fires the readers, and the trace row
-       records the final transcript either way.
+       settle time far under a cold read. The user-stopped frame is held until
+       the playbook delta is pushed, so the aggregator cannot race ahead.
+    9. A materially different final re-fires the readers; multiple finals for
+       one utterance join into a single tape row.
    10. The winning playbook reaches the model as a system-instruction delta
-       ahead of the transcript, so the move is chosen before dispatch.
+       ahead of the stop frame, so the move is chosen before dispatch.
    11. A turn that restates the previous one is logged as a rephrase.
 """
 
@@ -707,18 +708,20 @@ async def _run_turn(
         final: The final transcript.
 
     Returns:
-        Tuple of (seconds from final transcript to prompt delta, the delta
+        Tuple of (seconds from speech-end to prompt delta, the delta
         frame, all frames drained after it).
 
     Raises:
         VerificationError: If no system-instruction delta is produced.
     """
+    await harness.send(UserStartedSpeakingFrame())
     if interim is not None:
         await harness.send(InterimTranscriptionFrame(interim, "user", "2026-07-30T00:00:00Z"))
         await harness.settle(0.15)
     harness.drain()
-    started = time.monotonic()
     await harness.send(_transcript_frame(final, words=[("word", 1.0, 1.4), ("two", 1.4, 1.8)]))
+    started = time.monotonic()
+    await harness.send(UserStoppedSpeakingFrame())
     delta = await harness.wait_for(LLMUpdateSettingsFrame)
     elapsed = time.monotonic() - started
     await harness.settle(0.1)
@@ -734,6 +737,9 @@ async def check_decision_wiring() -> None:
     corpus = load_corpus()
     user = User()
 
+    # Aggregation window is what debounces multiple finals into one settle; keep
+    # it short so this script stays a unit check rather than a wait.
+    settings = AgentSettings(KAIROS_TURN_STOP_AGGREGATION_MS=50)
     repo = FakeRepository()
     await repo.add_user(user)
     client = MockReaderClient()
@@ -744,7 +750,7 @@ async def check_decision_wiring() -> None:
         repo=repo,
         timing=SessionTimingTracker(),
         recorder=TurnRecorder(user_id=user.id, repo=repo),
-        settings=AgentSettings(),
+        settings=settings,
         corpus=corpus,
         reader_client=client,
         model_slug=_MOCK_MODEL_SLUG,
@@ -754,8 +760,8 @@ async def check_decision_wiring() -> None:
         reuse_s, delta, rest = await _run_turn(harness, interim=_TURN_INTERIM, final=_TURN)
         _check("the speculative read is reused, not repeated", client.stakes_calls == 1)
         _check(
-            "the transcript follows the prompt delta downstream",
-            any(isinstance(frame, TranscriptionFrame) for frame in rest),
+            "the stop frame is held until after the playbook delta",
+            any(isinstance(frame, UserStoppedSpeakingFrame) for frame in rest),
         )
         prompt = delta.delta.system_instruction
         _check("the delta carries a system instruction", isinstance(prompt, str) and bool(prompt))
@@ -781,12 +787,36 @@ async def check_decision_wiring() -> None:
         )
 
         before = client.stakes_calls
+        await harness.send(UserStartedSpeakingFrame())
         await harness.send(InterimTranscriptionFrame(_TURN_INTERIM, "user", "2026-07-30T00:00:00Z"))
         await harness.settle(0.15)
-        await _run_turn(harness, interim=None, final=_TURN_DIFFERENT)
+        await harness.send(
+            _transcript_frame(_TURN_DIFFERENT, words=[("word", 1.0, 1.4), ("two", 1.4, 1.8)])
+        )
+        await harness.send(UserStoppedSpeakingFrame())
+        await harness.wait_for(LLMUpdateSettingsFrame)
+        await harness.settle(0.1)
         _check(
             "a materially different final transcript re-fires the readers",
             client.stakes_calls == before + 2,
+        )
+
+        # Two finals for one utterance must become one tape row, not two.
+        before_traces = len(repo.traces)
+        await harness.send(UserStartedSpeakingFrame())
+        await harness.send(_transcript_frame("first half", words=[("first", 1.0, 1.2)]))
+        await harness.send(_transcript_frame("second half", words=[("second", 1.3, 1.5)]))
+        await harness.send(UserStoppedSpeakingFrame())
+        await harness.wait_for(LLMUpdateSettingsFrame)
+        await harness.settle(0.1)
+        joined = list(repo.traces.values())[-1]
+        _check(
+            "multiple finals for one utterance write one tape row",
+            len(repo.traces) == before_traces + 1,
+        )
+        _check(
+            "the joined transcript keeps both finals",
+            joined.transcript == "first half second half",
         )
 
     repeat = FakeRepository()
@@ -797,7 +827,7 @@ async def check_decision_wiring() -> None:
         repo=repeat,
         timing=SessionTimingTracker(),
         recorder=TurnRecorder(user_id=user.id, repo=repeat),
-        settings=AgentSettings(),
+        settings=settings,
         corpus=corpus,
         reader_client=MockReaderClient(delay_s=0.0),
         model_slug=_MOCK_MODEL_SLUG,

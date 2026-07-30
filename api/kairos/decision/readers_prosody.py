@@ -65,18 +65,22 @@ def prosody_features(
     )
     features.update(
         {
-            name: _discounted(z_feature(value, baselines.get(name)), discount)
+            name: _discounted(z_feature(value, baselines[name]), discount)
             for name, value in direct
-            if value is not None
+            if value is not None and name in baselines
         }
     )
     # Latency centers on the session median first: connectivity shifts a whole
-    # session together, hesitation is the within-session deviation.
-    if timings.response_latency_ms is not None and timings.session_latency_median_ms is not None:
+    # session together, hesitation is the within-session deviation. Without a
+    # baseline the centered millisecond count would look like a z-score.
+    latency_baseline = baselines.get("response_latency")
+    if (
+        timings.response_latency_ms is not None
+        and timings.session_latency_median_ms is not None
+        and latency_baseline is not None
+    ):
         centered = timings.response_latency_ms - timings.session_latency_median_ms
-        features["response_latency"] = _discounted(
-            z_feature(centered, baselines.get("response_latency")), discount
-        )
+        features["response_latency"] = _discounted(z_feature(centered, latency_baseline), discount)
     return features
 
 
