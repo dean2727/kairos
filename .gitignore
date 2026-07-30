@@ -18,8 +18,9 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+# Root-only: a bare `lib/` also matches src/lib (Next.js modules) and drops them from git.
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -154,6 +155,8 @@ activemq-data/
 # Environments
 .env
 .envrc
+# api/.envrc is the committed direnv recipe (PYTHONPATH); allow it through.
+!api/.envrc
 .venv
 env/
 venv/

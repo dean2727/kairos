@@ -75,12 +75,21 @@ reader prompt, and reads the written trace row back through the repository. Like
 What to expect: each script logs one line per check and ends with an `all N* ... checks
 passed` line, then exits 0. `verify_readers.py` intentionally logs two `ERROR ... degraded
 to priors` lines with tracebacks while exercising the timeout path — that's expected, not a
-failure. If any script raises `ModuleNotFoundError: No module named 'kairos'`, a `uv sync`
-left the venv's editable-install `.pth` file hidden (macOS quirk); fix with:
+failure.
+
+If any script raises `ModuleNotFoundError: No module named 'kairos'`, the editable-install
+`.pth` file under `api/.venv` was skipped (macOS / iCloud quirk). Don't chase `chflags` —
+use [direnv](https://direnv.net/) so `api/.envrc` sets `PYTHONPATH` whenever you're in
+`api/`. One-time setup (bash):
 
 ```bash
-chflags nohidden api/.venv/lib/python3.12/site-packages/*.pth
+brew install direnv
+# ~/.bash_profile already sources ~/.bashrc on this machine; hook direnv there:
+echo 'eval "$(direnv hook bash)"' >> ~/.bashrc && source ~/.bashrc
+cd api && direnv allow
 ```
+
+After that, `cd api` loads `PYTHONPATH="$PWD"` automatically and `cd` out unloads it.
 
 ### Voice loop (Phase 2)
 
