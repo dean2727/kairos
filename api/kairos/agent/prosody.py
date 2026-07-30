@@ -173,11 +173,16 @@ class SessionTimingTracker:
         self._first_audio_ms.append(latency_ms)
         return latency_ms
 
-    def first_audio_percentile(self, percentile: float = 0.95) -> float | None:
+    def first_audio_percentile(
+        self, percentile: float = 0.95, *, cold_start_allowance_ms: float = 0.0
+    ) -> float | None:
         """Report a percentile of the session's speech-end to first-audio times.
 
         Args:
             percentile: Fraction in ``(0, 1]``.
+            cold_start_allowance_ms: Grace subtracted from the session's first
+                sample only, so one-time connection/warmup costs on turn 0 do
+                not read as a steady-state budget violation.
 
         Returns:
             The percentile in milliseconds, or ``None`` with no samples.
@@ -189,7 +194,9 @@ class SessionTimingTracker:
             raise ValueError(f"percentile must be in (0, 1]: {percentile!r}")
         if not self._first_audio_ms:
             return None
-        ordered = sorted(self._first_audio_ms)
+        first, *rest = self._first_audio_ms
+        samples = [max(0.0, first - cold_start_allowance_ms), *rest]
+        ordered = sorted(samples)
         index = min(len(ordered) - 1, int(round(percentile * len(ordered))) - 1)
         return ordered[max(index, 0)]
 

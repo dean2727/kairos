@@ -47,6 +47,10 @@ class AgentSettings(BaseSettings):
             logged as a rephrase of the previous one.
         first_audio_budget_ms: Speech-end to first-audio target; exceeding it
             logs a warning with the measured value.
+        first_audio_cold_start_extra_ms: Extra allowance granted to the
+            session's first turn only, whose latency carries one-time costs
+            (provider connections, reader warmup) that say nothing about the
+            steady state.
         silent_turn_timeout_ms: How long after speech end the client is shown
             "deciding" before the turn is treated as having produced nothing to
             answer. Generous by design: a late answer corrects the state itself.
@@ -78,6 +82,9 @@ class AgentSettings(BaseSettings):
         0.8, validation_alias="KAIROS_REPHRASE_SIMILARITY_THRESHOLD"
     )
     first_audio_budget_ms: int = Field(1200, validation_alias="KAIROS_FIRST_AUDIO_BUDGET_MS")
+    first_audio_cold_start_extra_ms: int = Field(
+        6000, validation_alias="KAIROS_FIRST_AUDIO_COLD_START_EXTRA_MS"
+    )
     silent_turn_timeout_ms: int = Field(4000, validation_alias="KAIROS_SILENT_TURN_TIMEOUT_MS")
     idle_timeout_s: int = Field(300, validation_alias="KAIROS_SESSION_IDLE_TIMEOUT_S")
     greeting: str = Field("", validation_alias="KAIROS_GREETING")

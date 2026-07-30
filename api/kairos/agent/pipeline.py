@@ -277,12 +277,16 @@ async def run_session(
     await runner.add_workers(worker)
     await runner.run()
 
-    p95 = timing.first_audio_percentile()
+    p95 = timing.first_audio_percentile(
+        cold_start_allowance_ms=agent.first_audio_cold_start_extra_ms
+    )
     logger.info(
-        "session %s ended: speech-end to first-audio p95=%s budget=%dms",
+        "session %s ended: speech-end to first-audio p95=%s budget=%dms "
+        "(first turn granted +%dms cold start)",
         session.session_id,
         "n/a" if p95 is None else f"{p95:.0f}ms",
         agent.first_audio_budget_ms,
+        agent.first_audio_cold_start_extra_ms,
     )
     if p95 is not None and p95 > agent.first_audio_budget_ms:
         logger.warning(
