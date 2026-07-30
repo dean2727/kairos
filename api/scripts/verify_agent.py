@@ -273,6 +273,48 @@ class FakeRepository:
         """
         self.traces[trace_id] = self.traces[trace_id].model_copy(update={"response": response})
 
+    async def get_digest_facts(self, user_id: uuid.UUID) -> list:
+        """Return no digest facts (this harness predates any derivation).
+
+        Args:
+            user_id: The user's id.
+
+        Returns:
+            An empty list.
+
+        Raises:
+            KeyError: Effectively never.
+        """
+        return []
+
+    async def get_traits(self, user_id: uuid.UUID) -> list:
+        """Return no traits.
+
+        Args:
+            user_id: The user's id.
+
+        Returns:
+            An empty list.
+
+        Raises:
+            KeyError: Effectively never.
+        """
+        return []
+
+    async def get_latest_narrative(self, user_id: uuid.UUID) -> None:
+        """Return no narrative.
+
+        Args:
+            user_id: The user's id.
+
+        Returns:
+            ``None``.
+
+        Raises:
+            KeyError: Effectively never.
+        """
+        return None
+
     async def add_signal(self, signal: Signal) -> None:
         """Store a behavioral signal.
 

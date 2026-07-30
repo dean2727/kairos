@@ -38,6 +38,7 @@ from kairos.agent.text_similarity import normalize_words, word_similarity
 from kairos.decision.orchestrator import Decision, DecisionRequest, RelationshipState, decide
 from kairos.decision.readers_llm import ReaderLLMClient
 from kairos.decision.readers_types import ReaderInput
+from kairos.memory import MemoryStore, TurnMemory
 from kairos.repository import Repository, RepositoryError
 from kairos.sensei import SenseiCorpus
 
@@ -77,6 +78,7 @@ class DecisionProcessor(FrameProcessor):
         corpus: SenseiCorpus | None = None,
         reader_client: ReaderLLMClient | None = None,
         model_slug: str | None = None,
+        memory: MemoryStore | None = None,
         **kwargs,
     ) -> None:
         """Wire the decision layer into a session's pipeline.
@@ -93,6 +95,8 @@ class DecisionProcessor(FrameProcessor):
             reader_client: Reader LLM client override (inject a mock in tests).
             model_slug: Model namespace the calibration curves are keyed under;
                 defaults to the configured reader slug.
+            memory: Memory store override (inject a fake in tests); defaults
+                to this user's digests, loaded lazily on the first decision.
             **kwargs: Forwarded to :class:`FrameProcessor`.
 
         Raises:
@@ -108,6 +112,7 @@ class DecisionProcessor(FrameProcessor):
         self._corpus = corpus
         self._reader_client = reader_client
         self._model_slug = model_slug
+        self._memory = memory if memory is not None else MemoryStore(repo, user_id)
         self._turn_index = 0
         self._rephrase_count = 0
         self._previous_transcript = ""
@@ -252,17 +257,21 @@ class DecisionProcessor(FrameProcessor):
         """
         return " ".join(part for part in self._pending_parts if part)
 
-    def _reader_input(self, transcript: str, rephrase_rate: float) -> ReaderInput:
+    def _reader_input(
+        self, transcript: str, rephrase_rate: float, memory: TurnMemory
+    ) -> ReaderInput:
         """Assemble what the readers may inspect for this turn.
 
-        Facts and traits stay empty until the memory layer exists (N12); an
-        empty list means the memory-dependent interpretation tiers are skipped
-        rather than fed placeholders.
+        Retrieved facts and traits enable the memory-conditioned
+        interpretation tiers; empty lists mean those tiers are skipped rather
+        than fed placeholders. The narrative is deliberately absent here —
+        it never conditions perception (standing rule 9).
 
         Args:
             transcript: The text being read.
             rephrase_rate: Share of this session's turns that restated the
                 previous one, including this turn.
+            memory: What this turn retrieved from the memory layer.
 
         Returns:
             The turn's :class:`ReaderInput`.
@@ -272,17 +281,24 @@ class DecisionProcessor(FrameProcessor):
         """
         return ReaderInput(
             transcript=transcript,
+            facts=memory.facts,
+            traits=memory.traits,
             prosody=self._timing.prosody(),
             turn_count=self._turn_index,
             rephrase_rate=rephrase_rate,
             baselines=self._timing.baselines(),
         )
 
-    def _relationship(self) -> RelationshipState:
+    def _relationship(self, memory: TurnMemory) -> RelationshipState:
         """Build the non-measured gate inputs for this turn.
 
-        ``broken_commitment`` stays False until the memory layer can attest a
-        commitment; logging that keeps the unwired input from looking measured.
+        ``broken_commitment`` is attested by the memory layer: a broken
+        commitment fact relevant to this turn's topic. ``has_stated_history``
+        now spans sessions — attested facts ground a challenge even on a
+        session's first turn.
+
+        Args:
+            memory: What this turn retrieved from the memory layer.
 
         Returns:
             The turn's :class:`RelationshipState`.
@@ -291,24 +307,27 @@ class DecisionProcessor(FrameProcessor):
             pydantic.ValidationError: If a field cannot be coerced.
         """
         state = RelationshipState(
-            has_stated_history=self._turn_index > 0,
+            has_stated_history=self._turn_index > 0 or memory.has_facts,
             challenge_rejected=self._challenge_rejected,
-            broken_commitment=False,
+            broken_commitment=memory.broken_commitment,
         )
         logger.debug(
-            "relationship inputs: has_stated_history=%s challenge_rejected=%s "
-            "broken_commitment=False (unwired until memory)",
+            "relationship inputs: has_stated_history=%s challenge_rejected=%s broken_commitment=%s",
             state.has_stated_history,
             state.challenge_rejected,
+            state.broken_commitment,
         )
         return state
 
-    def _request(self, transcript: str, rephrase_rate: float) -> DecisionRequest:
+    def _request(
+        self, transcript: str, rephrase_rate: float, memory: TurnMemory
+    ) -> DecisionRequest:
         """Build the decision request for one read of this turn.
 
         Args:
             transcript: The text being read.
             rephrase_rate: This session's rephrase rate including this turn.
+            memory: What this turn retrieved from the memory layer.
 
         Returns:
             The :class:`DecisionRequest` to hand the orchestrator.
@@ -320,9 +339,35 @@ class DecisionProcessor(FrameProcessor):
             user_id=self._user_id,
             session_id=self._session_id,
             turn_index=self._turn_index,
-            turn=self._reader_input(transcript, rephrase_rate),
-            relationship=self._relationship(),
+            turn=self._reader_input(transcript, rephrase_rate, memory),
+            narrative=memory.narrative,
+            relationship=self._relationship(memory),
         )
+
+    async def _turn_memory(self, transcript: str) -> TurnMemory:
+        """Retrieve this turn's memory, degrading to memory-free on failure.
+
+        The store loads once per session (digests only change overnight);
+        per-turn work is one transcript embedding and in-process ranking.
+
+        Args:
+            transcript: The text being read.
+
+        Returns:
+            The turn's :class:`TurnMemory`; empty if retrieval failed.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        try:
+            if not self._memory.loaded:
+                await self._memory.load()
+            return await self._memory.for_turn(transcript)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("memory retrieval failed; deciding memory-free")
+            return TurnMemory()
 
     async def _decide(self, transcript: str, rephrase_rate: float) -> Decision:
         """Run one decision without writing it to the tape.
@@ -340,8 +385,9 @@ class DecisionProcessor(FrameProcessor):
             kairos.repository.RepositoryError: If theta cannot be read.
             kairos.config.ConfigError: If required settings are missing.
         """
+        memory = await self._turn_memory(transcript)
         return await decide(
-            self._request(transcript, rephrase_rate),
+            self._request(transcript, rephrase_rate, memory),
             self._repo,
             loaded_corpus=self._corpus,
             client=self._reader_client,
