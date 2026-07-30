@@ -1,8 +1,9 @@
 """Push-to-talk turn boundaries and barge-in detection (N8).
 
-The client holds a button; the agent takes that as the turn boundary instead of
-inferring one from VAD. Explicit boundaries make endpointing deterministic,
-which is what lets the decision layer be the thing under test in Phase 2.
+The client toggles a talk button (press to open the mic, press again to close
+it); the agent takes those edges as the turn boundary instead of inferring one
+from VAD. Explicit boundaries make endpointing deterministic, which is what lets
+the decision layer be the thing under test in Phase 2.
 
 Pressing the button while the bot is still speaking is a barge-in: it cancels
 the bot's speech and is reported as a friction signal, because an interruption
@@ -115,7 +116,7 @@ class TurnGate(FrameProcessor):
 
     @property
     def mic_open(self) -> bool:
-        """Whether the user is currently holding the button."""
+        """Whether the user's talk toggle currently has the mic open."""
         return self._mic_open
 
     @property

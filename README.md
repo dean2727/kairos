@@ -136,9 +136,10 @@ cd api && uv run uvicorn kairos.service.app:app --reload --reload-dir kairos --p
 cd src && bun dev                                                     # UI at :3000
 ```
 
-Then open [localhost:3000](http://localhost:3000), press **Start talking**, and hold the
-button (or the spacebar) to speak. The orb reflects the turn machine: idle → listening →
-deciding → speaking. Speaking over Kairos cuts it off and logs the barge-in.
+Then open [localhost:3000](http://localhost:3000), press **Start talking**, and press the
+button (or the spacebar) to speak — press again when you are done. No need to hold it
+down. The orb reflects the turn machine: idle → listening → deciding → speaking.
+Speaking over Kairos cuts it off and logs the barge-in.
 
 Health, including how many conversations are live: `curl localhost:8000/health`.
 
@@ -201,8 +202,9 @@ cd api && uv run python scripts/reset_tape.py --yes
 ```
 
 **4. Session A — one conversation that touches every arm.** Open
-[localhost:3000](http://localhost:3000), press **Start talking**, and hold the button
-for each line. Say them in this order (later ones need earlier turns as history):
+[localhost:3000](http://localhost:3000), press **Start talking**, then for each line
+press the button (or spacebar) to open the mic, say it, and press again to send. Say
+them in this order (later ones need earlier turns as history):
 
 1. *"What's the capital of Australia?"* — plain request; expect `comply` to win.
 2. *"Can you help me with the thing I mentioned?"* — you mentioned nothing; watch
@@ -225,7 +227,7 @@ for each line. Say them in this order (later ones need earlier turns as history)
 2. Ask *"What's the weather like on Mars?"*, let it finish, then ask the same words
    again → `rephrase` signal on the second turn.
 3. Let any answer play out fully → `response_completed` signal.
-4. Press, say **nothing**, release → the orb should return to idle within ~4s
+4. Press, say **nothing**, press again → the orb should return to idle within ~4s
    (`KAIROS_SILENT_TURN_TIMEOUT_MS`), and no trace row should appear for that press.
 
 **6. Session C — the speculation trick.** Say a long sentence that swerves at the end:

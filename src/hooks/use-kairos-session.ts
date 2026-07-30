@@ -15,7 +15,7 @@ import type { SessionResponse } from "@/lib/generated/SessionResponse";
 import { initialTurnState, turnReducer, type TurnMachineState } from "@/lib/turn-machine";
 
 /**
- * How long the microphone stays open after the button is released, so the tail
+ * How long the microphone stays open after the talk toggle closes, so the tail
  * of the last word reaches the transcriber before the track goes quiet.
  */
 const MIC_CLOSE_DELAY_MS = 250;
@@ -50,9 +50,9 @@ export interface KairosSession extends TurnMachineState {
 /**
  * Owns the Daily call, the push-to-talk microphone, and the turn machine.
  *
- * Turn boundaries are explicit: the microphone is closed except while the
- * button is held, and each edge is sent to the agent as an app message, which
- * is what makes endpointing deterministic on the server.
+ * Turn boundaries are explicit: the microphone is closed except while a turn
+ * is open, and each edge is sent to the agent as an app message, which is what
+ * makes endpointing deterministic on the server.
  */
 export function useKairosSession(): KairosSession {
   const [state, dispatch] = useReducer(turnReducer, initialTurnState);
@@ -142,20 +142,34 @@ export function useKairosSession(): KairosSession {
       micCloseTimer.current = null;
     }
     dispatch({ kind: "talk-start" });
-    await call.setLocalAudio(true);
-    sendPushToTalk("down");
-  }, [sendPushToTalk]);
+    try {
+      await call.setLocalAudio(true);
+      sendPushToTalk("down");
+    } catch (cause) {
+      const message =
+        cause instanceof Error ? cause.message : "Could not open the microphone.";
+      dispatch({ kind: "failed", message });
+      await teardown();
+    }
+  }, [sendPushToTalk, teardown]);
 
   const stopTalking = useCallback(async () => {
     const call = callRef.current;
     if (!call) return;
     dispatch({ kind: "talk-end" });
-    sendPushToTalk("up");
-    micCloseTimer.current = setTimeout(() => {
-      void call.setLocalAudio(false);
-      micCloseTimer.current = null;
-    }, MIC_CLOSE_DELAY_MS);
-  }, [sendPushToTalk]);
+    try {
+      sendPushToTalk("up");
+      micCloseTimer.current = setTimeout(() => {
+        void call.setLocalAudio(false);
+        micCloseTimer.current = null;
+      }, MIC_CLOSE_DELAY_MS);
+    } catch (cause) {
+      const message =
+        cause instanceof Error ? cause.message : "The call dropped while talking.";
+      dispatch({ kind: "failed", message });
+      await teardown();
+    }
+  }, [sendPushToTalk, teardown]);
 
   return { ...state, session, audioRef, connect, disconnect, startTalking, stopTalking };
 }

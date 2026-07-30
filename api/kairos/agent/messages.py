@@ -30,7 +30,11 @@ class TurnState(StrEnum):
 
 
 class PushToTalkState(StrEnum):
-    """Whether the client's talk button is held down."""
+    """Whether the client's talk toggle currently has the mic open.
+
+    ``down`` / ``up`` name the mic edges (open / closed), not a held gesture —
+    the UI toggles on each press.
+    """
 
     DOWN = "down"
     UP = "up"

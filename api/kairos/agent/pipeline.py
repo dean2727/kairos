@@ -1,7 +1,7 @@
 """The realtime voice pipeline for one session (N8, wired for N9).
 
 Daily transport in, Deepgram STT, the decision layer, OpenRouter, ElevenLabs,
-Daily transport out. Turn boundaries come from the client's push-to-talk button
+Daily transport out. Turn boundaries come from the client's talk toggle
 rather than VAD, so endpointing is deterministic and the decision layer is the
 only thing under test.
 """
@@ -95,13 +95,13 @@ def _build_tts(*, settings: AgentSettings, keys: VoiceSettings) -> ElevenLabsTTS
 
 
 def _user_aggregator_params(settings: AgentSettings) -> LLMUserAggregatorParams:
-    """Configure turn aggregation for push-to-talk.
+    """Configure turn aggregation for explicit talk toggles.
 
     Args:
         settings: Agent settings supplying the aggregation window.
 
     Returns:
-        Aggregator params with external turn strategies and no VAD: the button
+        Aggregator params with external turn strategies and no VAD: the toggle
         is the turn boundary, so nothing needs to guess one.
 
     Raises:
@@ -119,7 +119,7 @@ def _user_aggregator_params(settings: AgentSettings) -> LLMUserAggregatorParams:
             ],
         ),
         vad_analyzer=None,
-        # The button already closed the turn; an audio-idle fallback would only
+        # The toggle already closed the turn; an audio-idle fallback would only
         # add a second, later way to end the same turn.
         audio_idle_timeout=0,
     )
@@ -224,7 +224,7 @@ async def run_session(
 
     @transport.event_handler("on_app_message")
     async def on_app_message(_transport: DailyTransport, message: Any, sender: str) -> None:
-        """Move the turn boundary when the client's talk button changes state.
+        """Move the turn boundary when the client's talk toggle changes state.
 
         Args:
             _transport: The transport that received the message.

@@ -288,13 +288,13 @@ sequenceDiagram
     participant LLM as OpenRouter LLM
     participant TTS as ElevenLabs
 
-    U->>W: holds push-to-talk, speaks
+    U->>W: presses talk toggle, speaks
     W->>A: mic audio (Daily room)
     A->>DG: streaming audio
     DG-->>A: interim transcripts + word timings
     A->>R: speculative fire on complete-looking interim
     R-->>DL: features (u chain, stakes, prosody, cues)
-    U->>W: releases button / goes silent
+    U->>W: presses again to close mic
     DG-->>A: final transcript (endpointing window)
     A->>R: re-fire only if final differs materially
     DL->>DL: calibrate, gate, Thompson draw (~1ms, in-process)
@@ -327,10 +327,11 @@ first-audio).
 *Deps: N7, N8. Accept: arm visibly changes model behavior; prosodic features populate in
 traces with reliability weights; p95 speech-end→first-audio measured and logged.*
 
-**N10 — Frontend.** Next.js app: Daily room join via `daily-js`, push-to-talk (pointer
-events + spacebar hold), Framer Motion orb reflecting turn state, `useReducer` turn
-machine (idle → listening → deciding → speaking). Desktop-first.
-*Deps: N0. Accept: hold-to-talk conversation against N8's agent.*
+**N10 — Frontend.** Next.js app: Daily room join via `daily-js`, toggle-to-talk (pointer
+or spacebar: press to open the mic, press again to close), Framer Motion orb reflecting
+turn state, `useReducer` turn machine (idle → listening → deciding → speaking).
+Desktop-first.
+*Deps: N0. Accept: toggle-to-talk conversation against N8's agent.*
 
 **N11 — Session plumbing + trace logging.** Room-creation endpoint, user identity
 (simple token — no auth build-out for MVP), agent spawn per session, full trace rows

@@ -1,0 +1,30 @@
+{
+  "$defs": {
+    "PushToTalkState": {
+      "description": "Whether the client's talk toggle currently has the mic open.\n\n``down`` / ``up`` name the mic edges (open / closed), not a held gesture \u2014\nthe UI toggles on each press.",
+      "enum": [
+        "down",
+        "up"
+      ],
+      "title": "PushToTalkState",
+      "type": "string"
+    }
+  },
+  "description": "Client to agent: the talk button changed state.",
+  "properties": {
+    "type": {
+      "const": "kairos.ptt",
+      "default": "kairos.ptt",
+      "title": "Type",
+      "type": "string"
+    },
+    "state": {
+      "$ref": "#/$defs/PushToTalkState"
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "title": "PushToTalkMessage",
+  "type": "object"
+}
