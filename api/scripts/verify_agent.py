@@ -20,14 +20,16 @@ Checks:
        interruption and writes the friction signal with how far in it came.
     6. A response heard out to the end writes a completion signal, and
        speech-end to first-audio is measured per turn.
-    7. Readers fire speculatively on interims and the bet is reused when the
+    7. A turn that transcribes to nothing returns the client to idle instead of
+       leaving it waiting on an answer that is never coming.
+    8. Readers fire speculatively on interims and the bet is reused when the
        final transcript did not materially move — one read, not two — with the
        settle time far under a cold read.
-    8. A materially different final re-fires the readers, and the trace row
+    9. A materially different final re-fires the readers, and the trace row
        records the final transcript either way.
-    9. The winning playbook reaches the model as a system-instruction delta
+   10. The winning playbook reaches the model as a system-instruction delta
        ahead of the transcript, so the move is chosen before dispatch.
-   10. A turn that restates the previous one is logged as a rephrase.
+   11. A turn that restates the previous one is logged as a rephrase.
 """
 
 import asyncio
@@ -647,6 +649,53 @@ async def check_turn_gate() -> None:
         )
 
 
+async def check_silent_turn() -> None:
+    """Check that a turn with nothing to transcribe releases the client.
+
+    A press that yields no transcript never reaches the LLM, so nothing
+    downstream would move the client off "deciding" on its own.
+
+    Raises:
+        VerificationError: If the client is left waiting on an answer that is
+            never coming, or is released while one is still on its way.
+    """
+    repo = FakeRepository()
+    user = User()
+    await repo.add_user(user)
+    notifier = RecordingNotifier()
+    settings = AgentSettings(KAIROS_SILENT_TURN_TIMEOUT_MS=100)
+    gate = TurnGate(
+        timing=SessionTimingTracker(),
+        events=TurnRecorder(user_id=user.id, repo=repo),
+        notifier=notifier,
+        settings=settings,
+    )
+
+    async with _Harness(gate) as harness:
+        await gate.press()
+        await gate.release()
+        await harness.settle(0.05)
+        _check(
+            "a turn still being answered leaves the client deciding",
+            notifier.states[-1] == TurnState.DECIDING,
+        )
+        await harness.settle(0.15)
+        _check(
+            "a turn with nothing to answer returns the client to idle",
+            notifier.states[-1] == TurnState.IDLE,
+        )
+
+        notifier.states.clear()
+        await gate.press()
+        await gate.release()
+        await harness.send(BotStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+        await harness.settle(0.2)
+        _check(
+            "an answered turn is never wrongly reported as silent",
+            notifier.states == [TurnState.LISTENING, TurnState.DECIDING, TurnState.SPEAKING],
+        )
+
+
 async def _run_turn(
     harness: _Harness, *, interim: str | None, final: str
 ) -> tuple[float, LLMUpdateSettingsFrame, list[Frame]]:
@@ -776,6 +825,7 @@ async def main() -> int:
         check_stt_configuration()
         check_prosody()
         await check_turn_gate()
+        await check_silent_turn()
         await check_decision_wiring()
     except VerificationError:
         logger.exception("N8/N9 verification failed")

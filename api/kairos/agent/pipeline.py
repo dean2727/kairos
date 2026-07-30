@@ -175,7 +175,12 @@ async def run_session(
 
     timing = SessionTimingTracker()
     recorder = TurnRecorder(user_id=session.user_id, repo=repo)
-    gate = TurnGate(timing=timing, events=recorder, notifier=DailyStateNotifier(transport))
+    gate = TurnGate(
+        timing=timing,
+        events=recorder,
+        notifier=DailyStateNotifier(transport),
+        settings=agent,
+    )
     decision = DecisionProcessor(
         user_id=session.user_id,
         session_id=session.session_id,

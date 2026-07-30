@@ -9,6 +9,7 @@ the bot's speech and is reported as a friction signal, because an interruption
 is a real-time measurement of what the current move cost the user.
 """
 
+import asyncio
 import logging
 import time
 from typing import Protocol
@@ -27,6 +28,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from kairos.agent.messages import TurnState
 from kairos.agent.notify import NullNotifier, TurnStateNotifier
 from kairos.agent.prosody import SessionTimingTracker
+from kairos.agent.settings import AgentSettings, agent_settings
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +85,7 @@ class TurnGate(FrameProcessor):
         timing: SessionTimingTracker,
         events: TurnEvents,
         notifier: TurnStateNotifier | None = None,
+        settings: AgentSettings | None = None,
         **kwargs,
     ) -> None:
         """Create the gate.
@@ -92,19 +95,23 @@ class TurnGate(FrameProcessor):
             events: Sink for barge-in, first-audio, and completion reports.
             notifier: Where turn states are published for the client's UI;
                 notifications are dropped when omitted.
+            settings: Agent settings; loaded from the environment when omitted.
             **kwargs: Forwarded to :class:`FrameProcessor`.
 
         Raises:
             TypeError: If ``events`` does not satisfy :class:`TurnEvents`.
+            kairos.config.ConfigError: If agent settings fail validation.
         """
         super().__init__(**kwargs)
         self._timing = timing
         self._events = events
         self._notifier = notifier or NullNotifier()
+        self._settings = settings or agent_settings()
         self._mic_open = False
         self._bot_speaking = False
         self._bot_started_at: float | None = None
         self._interrupted = False
+        self._silence_watch: asyncio.Task | None = None
 
     @property
     def mic_open(self) -> bool:
@@ -116,6 +123,31 @@ class TurnGate(FrameProcessor):
         """Whether the bot is currently producing audio."""
         return self._bot_speaking
 
+    async def _watch_for_silence(self) -> None:
+        """Return the client to idle if a closed turn produces no answer.
+
+        A press that transcribes to nothing never reaches the LLM, so nothing
+        downstream would ever move the client off "deciding". A late answer
+        still overrides this, because bot speech re-notifies on arrival.
+
+        Raises:
+            asyncio.CancelledError: When the turn does produce an answer.
+        """
+        await asyncio.sleep(self._settings.silent_turn_timeout_ms / _MS_PER_S)
+        logger.info("turn closed with nothing to answer; returning the client to idle")
+        await self._notifier.notify_state(TurnState.IDLE)
+
+    async def _stop_watching_for_silence(self) -> None:
+        """Cancel the pending silent-turn watchdog, if there is one.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        watch = self._silence_watch
+        self._silence_watch = None
+        if watch is not None:
+            await self.cancel_task(watch)
+
     async def press(self) -> None:
         """Open the user's turn, cancelling the bot's speech if it is talking.
 
@@ -126,6 +158,7 @@ class TurnGate(FrameProcessor):
         if self._mic_open:
             logger.debug("push-to-talk press ignored: mic already open")
             return
+        await self._stop_watching_for_silence()
         if self._bot_speaking:
             elapsed_ms = (
                 None
@@ -158,6 +191,16 @@ class TurnGate(FrameProcessor):
         await self.push_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self.push_frame(UserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self._notifier.notify_state(TurnState.DECIDING)
+        self._silence_watch = self.create_task(self._watch_for_silence(), "silent_turn_watchdog")
+
+    async def cleanup(self) -> None:
+        """Release the watchdog before the processor goes away.
+
+        Raises:
+            asyncio.CancelledError: If teardown is itself cancelled.
+        """
+        await self._stop_watching_for_silence()
+        await super().cleanup()
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         """Track the bot's speaking state and time its first audio.
@@ -176,6 +219,7 @@ class TurnGate(FrameProcessor):
         await super().process_frame(frame, direction)
 
         if isinstance(frame, BotStartedSpeakingFrame) and not self._bot_speaking:
+            await self._stop_watching_for_silence()
             self._bot_speaking = True
             self._bot_started_at = time.monotonic()
             await self._events.on_first_audio(self._timing.record_first_audio_latency())
