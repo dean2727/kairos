@@ -157,6 +157,12 @@ uv run python scripts/show_tape.py --sessions 3   # the last three
 uv run python scripts/show_tape.py --json | jq    # for anything that wants structure
 ```
 
+Or from the repo root: `make show-tape`.
+
+`cd api` must be its own command (not `cd api && …` on one line) so direnv can
+export `PYTHONPATH` before the script runs. `make show-tape` / `make reset-tape`
+set it for you.
+
 Each turn prints what you said, the move that won, every Thompson draw (winner starred),
 raw and calibrated features as `value~reliability` pairs, what Kairos said, and the
 signals that followed. The agent also logs `speech-end to first-audio p95=...` when a
@@ -173,6 +179,8 @@ uv run python scripts/reset_tape.py                    # asks before deleting
 uv run python scripts/reset_tape.py --yes              # no prompt
 uv run python scripts/reset_tape.py --keep-posteriors  # wipe turns, keep theta
 ```
+
+Or from the repo root: `make reset-tape` (same as `--yes`).
 
 ## Pre-memory voice testing
 
@@ -201,7 +209,7 @@ make web
 **3. Reset so the tape starts empty.**
 
 ```bash
-cd api && uv run python scripts/reset_tape.py --yes
+make reset-tape
 ```
 
 **4. Session A — one conversation that touches every arm.** Open
@@ -242,7 +250,7 @@ read being reused instead.
 **7. Read each tape before resetting.**
 
 ```bash
-cd api && uv run python scripts/show_tape.py
+make show-tape
 ```
 
 Per turn, check: transcript right, gated arms plausible, winner starred among sane
