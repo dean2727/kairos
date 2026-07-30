@@ -190,7 +190,7 @@ it yourself. Set `KAIROS_LOG_LEVEL=DEBUG` for test sessions — the interesting 
 (speculative read started, reuse vs re-read, ignored app messages) are at debug.
 
 ```bash
-cd api && KAIROS_LOG_LEVEL=DEBUG uv run uvicorn kairos.service.app:app --port 8000 2>&1 | tee /tmp/kairos-$(date +%H%M).log
+cd api && KAIROS_LOG_LEVEL=DEBUG uv run uvicorn kairos.service.app:app --port 8000 2>&1 | tee kairos-$(date +%H%M).log
 cd src && bun dev
 ```
 
@@ -245,7 +245,7 @@ draws, features carrying nonzero reliability, response attached, signals pointin
 the turn that caused them. Then grep the log:
 
 ```bash
-grep -E "barge-in|silent|speculative|re-reading|first-audio" /tmp/kairos-*.log
+grep -E "barge-in|silent|speculative|re-reading|first-audio" kairos-*.log
 ```
 
 **8. Known soft spots to watch.**
