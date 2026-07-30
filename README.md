@@ -172,6 +172,39 @@ uv run braintrust eval evals/eval_trait_reflection.py
 uv run braintrust eval evals/eval_narrative.py
 ```
 
+### The Mirror (N13)
+
+The editable "what Kairos has learned about you" page, at
+[localhost:3000/mirror](http://localhost:3000/mirror) (also linked from the talk page).
+Apply the migration first — it adds the surfaced-tension column and the append-only
+`mirror_actions` log the nightly re-derivation replays, so your edits survive the
+digest being rebuilt from scratch:
+
+```bash
+cd api && uv run alembic upgrade head
+```
+
+Then, with both processes running and a digest derived (`make digest`), open the page.
+Everything on it obeys two laws: nothing renders without a provenance badge
+(behavioral / stated / you-confirmed — never merged) and a confidence weight, and every
+fact clicks through to the verbatim tape rows behind it ("Show me the tape"). What to
+try:
+
+- **Confirm** a fact — the you-confirmed channel rises. On a tape-checkable claim the
+  tape contradicts, you get a surfaced "worth sitting with" tension instead of a
+  precision bump.
+- **Contest** a fact — every channel visibly re-widens, the card dims as disputed, and
+  the fact stops informing the readers at full weight next conversation. The tape row
+  itself is never deleted.
+- **Annotate** a trait in plain words ("when it's about money, go easier") — it is
+  parsed into an if-then exception and shown as *your note — the tape is testing it*;
+  later behavior confirms it into a real exception or surfaces the contradiction.
+
+The dice board at the top is the bandit's honest state: one interval bar per move,
+dot = posterior mean, band = ±1 stdev, which narrows only on demonstrated outcomes.
+The page's TypeScript types are generated from the Pydantic schemas
+(`export_schemas.py` → `bun run generate:types`), never hand-maintained.
+
 ### Run
 
 Postgres plus two processes. Fill in `DAILY_API_KEY`, `DEEPGRAM_API_KEY`,
