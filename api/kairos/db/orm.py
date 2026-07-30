@@ -66,6 +66,7 @@ class TraceRow(Base):
     transcript: Mapped[str] = mapped_column(Text)
     raw_features: Mapped[dict] = mapped_column(JSONB, default=dict)
     calibrated_features: Mapped[dict] = mapped_column(JSONB, default=dict)
+    calibration_versions: Mapped[dict] = mapped_column(JSONB, default=dict)
     gated_arms: Mapped[list] = mapped_column(JSONB, default=list)
     draws: Mapped[dict] = mapped_column(JSONB, default=dict)
     chosen_arm: Mapped[str | None] = mapped_column(String(64), nullable=True)

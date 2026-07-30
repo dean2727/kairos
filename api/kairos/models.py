@@ -105,6 +105,9 @@ class Trace(BaseModel):
     transcript: str
     raw_features: dict[str, FeatureValue] = Field(default_factory=dict)
     calibrated_features: dict[str, FeatureValue] = Field(default_factory=dict)
+    # Signal -> calibrator version, so a night refit stays attributable to the
+    # curve that produced the numbers the bandit actually drew on.
+    calibration_versions: dict[str, str] = Field(default_factory=dict)
     gated_arms: list[str] = Field(default_factory=list)
     draws: dict[str, float] = Field(default_factory=dict)
     chosen_arm: str | None = None
