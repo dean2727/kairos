@@ -188,13 +188,20 @@ uv run python scripts/verify_agent.py
 uv run python scripts/verify_service.py
 ```
 
-**2. Start both processes, keeping a log file.** The app logs to stdout only, so `tee`
-it yourself. Set `KAIROS_LOG_LEVEL=DEBUG` for test sessions — the interesting lines
-(speculative read started, reuse vs re-read, ignored app messages) are at debug.
+**2. Start both processes, keeping a log file.** Set these in `.env` before starting —
+`KAIROS_LOG_FILE` is appended to as well as stderr (pipecat's own STT/LLM/TTS timing
+lines included), and `DEBUG` adds the speculative-read and reuse-vs-re-read lines:
 
 ```bash
-cd api && KAIROS_LOG_LEVEL=DEBUG uv run uvicorn kairos.service.app:app --port 8000 2>&1 | tee kairos-$(date +%H%M).log
-cd src && bun dev
+KAIROS_LOG_LEVEL=DEBUG
+KAIROS_LOG_FILE=logs/kairos.log   # relative to api/
+```
+
+Then, in two terminals from the repo root:
+
+```bash
+make api
+make web
 ```
 
 **3. Reset so the tape starts empty.**
@@ -249,7 +256,7 @@ draws, features carrying nonzero reliability, response attached, signals pointin
 the turn that caused them. Then grep the log:
 
 ```bash
-grep -E "barge-in|silent|speculative|re-reading|first-audio" kairos-*.log
+grep -E "barge-in|silent|speculative|re-reading|first-audio" api/logs/kairos.log
 ```
 
 **8. Known soft spots to watch.**

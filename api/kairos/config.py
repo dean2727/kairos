@@ -8,8 +8,9 @@ at the repo root or `api/`.
 
 import logging
 from functools import lru_cache
+from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,32 @@ class ObservabilitySettings(BaseSettings):
     braintrust_api_key: SecretStr | None = Field(None, validation_alias="BRAINTRUST_API_KEY")
 
 
+class LoggingSettings(BaseSettings):
+    """Root log level and the optional file every process also logs to."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
+
+    log_level: str | None = Field(None, validation_alias="KAIROS_LOG_LEVEL")
+    log_file: Path | None = Field(None, validation_alias="KAIROS_LOG_FILE")
+
+    @field_validator("log_level", "log_file", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        """Treat a blank value in ``.env`` as absent rather than as a setting.
+
+        Args:
+            value: The raw environment value.
+
+        Returns:
+            ``None`` for a blank string so the field falls back to its default,
+            otherwise the value unchanged.
+
+        Raises:
+            TypeError: Never; non-strings pass through untouched.
+        """
+        return None if isinstance(value, str) and not value.strip() else value
+
+
 @lru_cache
 def database_settings() -> DatabaseSettings:
     """Load and cache database settings.
@@ -150,6 +177,23 @@ def bandit_settings() -> BanditSettings:
     except Exception as exc:
         logger.exception("bandit settings failed validation")
         raise ConfigError(f"bandit settings invalid: {exc}") from exc
+
+
+@lru_cache
+def logging_settings() -> LoggingSettings:
+    """Load and cache logging settings.
+
+    Returns:
+        Validated logging settings (all fields have defaults).
+
+    Raises:
+        ConfigError: If ``KAIROS_LOG_FILE`` is not a usable path.
+    """
+    try:
+        return LoggingSettings()
+    except Exception as exc:
+        logger.exception("logging settings failed validation")
+        raise ConfigError(f"logging settings invalid: {exc}") from exc
 
 
 @lru_cache
