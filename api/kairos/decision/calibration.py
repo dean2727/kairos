@@ -10,6 +10,7 @@ import hashlib
 import logging
 import math
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import Protocol, runtime_checkable
 
 import numpy as np
@@ -354,3 +355,20 @@ class CalibrationRegistry:
             CalibrationError: Never; unknown pairs report the default version.
         """
         return {signal: self.get(signal, model_slug).version() for signal in signals}
+
+
+@lru_cache
+def default_registry() -> CalibrationRegistry:
+    """Return the process-wide calibration registry.
+
+    One instance per process so a night refit can hot-swap a curve and every
+    subsequent decision picks it up without re-wiring callers.
+
+    Returns:
+        The shared :class:`CalibrationRegistry` (identity pass-through until
+        curves are registered).
+
+    Raises:
+        CalibratorConfigError: Never; the default registry needs no parameters.
+    """
+    return CalibrationRegistry()

@@ -59,7 +59,18 @@ uv run python scripts/verify_calibration.py
 # N6 — constitution gate + Thompson-sampling bandit (uses kairos_dev if reachable,
 # otherwise falls back to an in-memory fake repository)
 uv run python scripts/verify_gate_bandit.py
+
+# N7 — decision orchestrator: transcript in, decision + system prompt out,
+# trace row written (same kairos_dev-or-fake fallback as N6)
+uv run python scripts/verify_orchestrator.py
 ```
+
+`verify_orchestrator.py` is the M1 milestone check: it logs the per-stage latency
+breakdown (`corpus`/`readers`/`calibrate`/`draw`/`compile`/`total`), proves the winning
+playbook and digest reach the system prompt while the narrative provably never reaches a
+reader prompt, and reads the written trace row back through the repository. Like
+`verify_readers.py`, its last case deliberately exercises the reader timeout, so two
+`ERROR ... degraded to priors` tracebacks are expected there.
 
 What to expect: each script logs one line per check and ends with an `all N* ... checks
 passed` line, then exits 0. `verify_readers.py` intentionally logs two `ERROR ... degraded
