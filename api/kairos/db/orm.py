@@ -109,6 +109,7 @@ class DigestFactRow(Base):
     precision_behavioral: Mapped[float] = mapped_column(Float, default=0.0)
     precision_stated: Mapped[float] = mapped_column(Float, default=0.0)
     precision_user_confirmed: Mapped[float] = mapped_column(Float, default=0.0)
+    commitment_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
     disputed: Mapped[bool] = mapped_column(Boolean, default=False)
     supporting_trace_ids: Mapped[list] = mapped_column(JSONB, default=list)
     last_attested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

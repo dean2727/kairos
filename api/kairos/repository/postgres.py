@@ -19,6 +19,7 @@ from kairos.db.orm import (
 from kairos.models import (
     ArmPosterior,
     ChannelPrecision,
+    CommitmentStatus,
     DetectorReliability,
     DigestFact,
     FeatureValue,
@@ -113,6 +114,25 @@ class PostgresRepository:
         except Exception as exc:
             logger.exception("get_user failed")
             raise RepositoryError(f"get_user failed: {exc}") from exc
+
+    async def list_users(self) -> list[User]:
+        """See ``Repository.list_users``.
+
+        Returns:
+            All users, oldest first.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        try:
+            async with self._sessions() as session:
+                rows = (
+                    await session.execute(select(UserRow).order_by(UserRow.created_at.asc()))
+                ).scalars()
+                return [User(id=row.id, created_at=row.created_at) for row in rows]
+        except Exception as exc:
+            logger.exception("list_users failed")
+            raise RepositoryError(f"list_users failed: {exc}") from exc
 
     async def get_posteriors(self, user_id: uuid.UUID) -> dict[str, ArmPosterior]:
         """See ``Repository.get_posteriors``.
@@ -315,6 +335,41 @@ class PostgresRepository:
             logger.exception("get_signals failed")
             raise RepositoryError(f"get_signals failed: {exc}") from exc
 
+    async def get_user_signals(self, user_id: uuid.UUID) -> list[Signal]:
+        """See ``Repository.get_user_signals``.
+
+        Args:
+            user_id: The user's id.
+
+        Returns:
+            The user's signals, oldest first.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        try:
+            stmt = (
+                select(SignalRow)
+                .where(SignalRow.user_id == user_id)
+                .order_by(SignalRow.created_at.asc())
+            )
+            async with self._sessions() as session:
+                rows = (await session.execute(stmt)).scalars()
+                return [
+                    Signal(
+                        id=row.id,
+                        trace_id=row.trace_id,
+                        user_id=row.user_id,
+                        detector=row.detector,
+                        payload=row.payload,
+                        created_at=row.created_at,
+                    )
+                    for row in rows
+                ]
+        except Exception as exc:
+            logger.exception("get_user_signals failed")
+            raise RepositoryError(f"get_user_signals failed: {exc}") from exc
+
     async def replace_digest_facts(self, user_id: uuid.UUID, facts: list[DigestFact]) -> None:
         """See ``Repository.replace_digest_facts``.
 
@@ -339,6 +394,9 @@ class PostgresRepository:
                         precision_behavioral=fact.precision.behavioral,
                         precision_stated=fact.precision.stated,
                         precision_user_confirmed=fact.precision.user_confirmed,
+                        commitment_status=(
+                            None if fact.commitment_status is None else fact.commitment_status.value
+                        ),
                         disputed=fact.disputed,
                         supporting_trace_ids=[str(tid) for tid in fact.supporting_trace_ids],
                         last_attested_at=fact.last_attested_at,
@@ -383,6 +441,11 @@ class PostgresRepository:
                             behavioral=row.precision_behavioral,
                             stated=row.precision_stated,
                             user_confirmed=row.precision_user_confirmed,
+                        ),
+                        commitment_status=(
+                            None
+                            if row.commitment_status is None
+                            else CommitmentStatus(row.commitment_status)
                         ),
                         disputed=row.disputed,
                         supporting_trace_ids=[uuid.UUID(tid) for tid in row.supporting_trace_ids],

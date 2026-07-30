@@ -31,6 +31,7 @@ from kairos.models import (
     EMBEDDING_DIM,
     ArmPosterior,
     ChannelPrecision,
+    CommitmentStatus,
     DetectorReliability,
     DigestFact,
     FeatureValue,
@@ -129,6 +130,15 @@ async def main() -> None:
         signals = await repo.get_signals(trace.id)
         _check("signal", len(signals) == 1 and signals[0].detector == "barge_in")
 
+        user_signals = await repo.get_user_signals(user.id)
+        _check(
+            "user signals in one query",
+            len(user_signals) == 1 and user_signals[0].trace_id == trace.id,
+        )
+
+        users = await repo.list_users()
+        _check("user appears in list_users", any(u.id == user.id for u in users))
+
         fact = DigestFact(
             user_id=user.id,
             text="Committed to gym 3x/week; skipped twice this month.",
@@ -136,6 +146,7 @@ async def main() -> None:
             context_embedding=[0.1] * EMBEDDING_DIM,
             verifiable_by_tape=True,
             precision=ChannelPrecision(behavioral=0.8, stated=0.5, user_confirmed=0.0),
+            commitment_status=CommitmentStatus.BROKEN,
             supporting_trace_ids=[trace.id],
         )
         await repo.replace_digest_facts(user.id, [fact])
@@ -147,6 +158,7 @@ async def main() -> None:
             and facts[0].precision.stated == 0.5
             and facts[0].precision.user_confirmed == 0.0
             and facts[0].verifiable_by_tape
+            and facts[0].commitment_status == CommitmentStatus.BROKEN
             and facts[0].supporting_trace_ids == [trace.id],
         )
 

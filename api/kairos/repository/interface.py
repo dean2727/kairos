@@ -57,6 +57,17 @@ class Repository(Protocol):
         """
         ...
 
+    async def list_users(self) -> list[User]:
+        """Fetch every user (the nightly digest iterates over all of them).
+
+        Returns:
+            All users, oldest first.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        ...
+
     async def get_posteriors(self, user_id: uuid.UUID) -> dict[str, ArmPosterior]:
         """Fetch all arm posteriors for a user.
 
@@ -149,6 +160,20 @@ class Repository(Protocol):
 
         Returns:
             Signals for the trace, oldest first.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        ...
+
+    async def get_user_signals(self, user_id: uuid.UUID) -> list[Signal]:
+        """Fetch every signal for a user in one query (nightly re-derivation).
+
+        Args:
+            user_id: The user's id.
+
+        Returns:
+            The user's signals, oldest first.
 
         Raises:
             RepositoryError: On connection failure.

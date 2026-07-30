@@ -48,6 +48,14 @@ class ProvenanceChannel(StrEnum):
     USER_CONFIRMED = "user_confirmed"
 
 
+class CommitmentStatus(StrEnum):
+    """Where a commitment-shaped fact stands against the tape."""
+
+    KEPT = "kept"
+    BROKEN = "broken"
+    OPEN = "open"
+
+
 class ChannelPrecision(BaseModel):
     """Precision decomposed by provenance channel — channels never merge.
 
@@ -129,7 +137,11 @@ class Signal(BaseModel):
 
 
 class DigestFact(BaseModel):
-    """Layer-1 memory: an atomic, attested claim re-derived nightly from the tape."""
+    """Layer-1 memory: an atomic, attested claim re-derived nightly from the tape.
+
+    ``commitment_status`` is set only on commitment-shaped facts; a ``BROKEN``
+    status is what lets the constitution gate see ``broken_commitment``.
+    """
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4)
     user_id: uuid.UUID
@@ -138,6 +150,7 @@ class DigestFact(BaseModel):
     context_embedding: list[float] | None = None
     verifiable_by_tape: bool = False
     precision: ChannelPrecision = Field(default_factory=ChannelPrecision)
+    commitment_status: CommitmentStatus | None = None
     disputed: bool = False
     supporting_trace_ids: list[uuid.UUID] = Field(default_factory=list)
     last_attested_at: datetime = Field(default_factory=_utcnow)
