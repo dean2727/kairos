@@ -137,6 +137,7 @@ cd src && bun dev                                                     # UI at :3
 ```
 
 Or from the repo root, in two terminals: `make api` and `make web`.
+`make api` runs with `KAIROS_LOG_LEVEL=DEBUG` and appends to `api/logs/kairos.log`.
 
 Then open [localhost:3000](http://localhost:3000), press **Start talking**, and press the
 button (or the spacebar) to speak — press again when you are done. No need to hold it
@@ -188,16 +189,9 @@ uv run python scripts/verify_agent.py
 uv run python scripts/verify_service.py
 ```
 
-**2. Start both processes, keeping a log file.** Set these in `.env` before starting —
-`KAIROS_LOG_FILE` is appended to as well as stderr (pipecat's own STT/LLM/TTS timing
-lines included), and `DEBUG` adds the speculative-read and reuse-vs-re-read lines:
-
-```bash
-KAIROS_LOG_LEVEL=DEBUG
-KAIROS_LOG_FILE=logs/kairos.log   # relative to api/
-```
-
-Then, in two terminals from the repo root:
+**2. Start both processes.** `make api` already sets debug logging into
+`api/logs/kairos.log` (pipecat's STT/LLM/TTS timing lines included). From the
+repo root, in two terminals:
 
 ```bash
 make api
