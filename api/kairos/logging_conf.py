@@ -10,9 +10,30 @@ _FORMAT = "%(asctime)s %(levelname)-7s %(filename)s:%(lineno)d %(name)s — %(me
 
 _LOGURU_FORMAT = "{time:YYYY-MM-DD HH:mm:ss.SSS} {level: <7} {name}:{line} — {message}"
 
+# Root DEBUG turns these into audio-frame spam (one line per WebSocket binary).
+# Keep kairos/pipecat readable; leave their own WARNING/ERROR intact.
+_QUIET_LOGGERS = (
+    "websockets",
+    "websockets.client",
+    "websockets.server",
+    "httpcore",
+    "httpx",
+    "asyncio",
+)
+
 
 class LoggingConfigError(Exception):
     """Raised when the configured logging destination cannot be used."""
+
+
+def _quiet_noisy_loggers() -> None:
+    """Pin chatty third-party loggers to WARNING so DEBUG stays useful.
+
+    Raises:
+        TypeError: Never; logger names are fixed strings.
+    """
+    for name in _QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def _pick_level(explicit: int | None, configured: str | None) -> int:
@@ -105,6 +126,7 @@ def setup_logging(level: int | None = None) -> None:
         # Logging must come up even when its own settings are broken, or the
         # reason it is broken has nowhere to be reported.
         logging.basicConfig(level=level or logging.INFO, format=_FORMAT)
+        _quiet_noisy_loggers()
         logging.getLogger(__name__).exception("logging settings unusable; using defaults")
         return
 
@@ -114,3 +136,4 @@ def setup_logging(level: int | None = None) -> None:
         handlers.append(_file_handler(settings.log_file))
         _mirror_loguru(settings.log_file, resolved)
     logging.basicConfig(level=resolved, format=_FORMAT, handlers=handlers)
+    _quiet_noisy_loggers()
