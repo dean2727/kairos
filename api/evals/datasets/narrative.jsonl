@@ -1,0 +1,2 @@
+{"input": {"traits": "[0] Prefers a direct challenge over reassurance (except money: wants a softer tone)", "facts": "[0] Committed to the gym three times a week and has been skipping\n[1] Asked for the blunt version on a work decision"}, "expected": {"must_mention": ["direct", "money"], "max_words": 150}}
+{"input": {"traits": "[0] Frames self-assessment around the gym", "facts": "[0] Mentions gym goals unprompted\n[1] Relates stress to missing the gym"}, "expected": {"must_mention": ["gym"], "max_words": 150}}

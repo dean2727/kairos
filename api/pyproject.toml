@@ -28,6 +28,9 @@ packages = ["kairos"]
 dev = [
     "ruff>=0.16.0",
 ]
+evals = [
+    "braintrust>=0.31.0",
+]
 
 [tool.ruff]
 line-length = 100
