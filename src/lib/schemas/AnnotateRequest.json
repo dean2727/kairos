@@ -1,0 +1,16 @@
+{
+  "description": "The user's free-text annotation on a trait.\n\nAttributes:\n    text: The annotation in the user's own words; parsed at ingest into a\n        structured if-then exception.",
+  "properties": {
+    "text": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "text"
+  ],
+  "title": "AnnotateRequest",
+  "type": "object"
+}

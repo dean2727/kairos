@@ -111,6 +111,7 @@ class DigestFactRow(Base):
     precision_user_confirmed: Mapped[float] = mapped_column(Float, default=0.0)
     commitment_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
     disputed: Mapped[bool] = mapped_column(Boolean, default=False)
+    tension: Mapped[str | None] = mapped_column(Text, nullable=True)
     supporting_trace_ids: Mapped[list] = mapped_column(JSONB, default=list)
     last_attested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -149,6 +150,23 @@ class NarrativeRow(Base):
     cited_trait_ids: Mapped[list] = mapped_column(JSONB, default=list)
     cited_fact_ids: Mapped[list] = mapped_column(JSONB, default=list)
     version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class MirrorActionRow(Base):
+    """One Mirror edit (confirm/contest/annotate), append-only for replay."""
+
+    __tablename__ = "mirror_actions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16))
+    fact_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fact_embedding = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
+    dimension: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 

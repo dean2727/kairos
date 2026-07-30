@@ -1,0 +1,101 @@
+{
+  "$defs": {
+    "MirrorException": {
+      "description": "One if-then carve-out on a trait.\n\nAttributes:\n    context: The situation the exception covers.\n    direction: How the tendency adjusts there.\n    user_attested: True when the user supplied it as an annotation \u2014 a\n        hypothesis the tape is still testing.",
+      "properties": {
+        "context": {
+          "title": "Context",
+          "type": "string"
+        },
+        "direction": {
+          "title": "Direction",
+          "type": "string"
+        },
+        "user_attested": {
+          "title": "User Attested",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "context",
+        "direction",
+        "user_attested"
+      ],
+      "title": "MirrorException",
+      "type": "object"
+    },
+    "MirrorPrecision": {
+      "description": "Per-channel precision as rendered \u2014 channels never merge.\n\nAttributes:\n    behavioral: What the tape's behavior supports.\n    stated: What the user has said in conversation.\n    user_confirmed: What the user has confirmed in the Mirror.",
+      "properties": {
+        "behavioral": {
+          "title": "Behavioral",
+          "type": "number"
+        },
+        "stated": {
+          "title": "Stated",
+          "type": "number"
+        },
+        "user_confirmed": {
+          "title": "User Confirmed",
+          "type": "number"
+        }
+      },
+      "required": [
+        "behavioral",
+        "stated",
+        "user_confirmed"
+      ],
+      "title": "MirrorPrecision",
+      "type": "object"
+    }
+  },
+  "description": "One conditioned trait as the Mirror renders it.\n\nAttributes:\n    id: Trait id (valid until the next nightly re-derivation).\n    dimension: The tendency's name.\n    base_tendency: The tendency in plain words.\n    exceptions: Visible if-then carve-outs.\n    evidence_scope: Contexts the evidence actually covers.\n    precision: Per-channel confidence weights (diversity-weighted).\n    supporting_fact_ids: The facts behind the tendency.",
+  "properties": {
+    "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+    },
+    "dimension": {
+      "title": "Dimension",
+      "type": "string"
+    },
+    "base_tendency": {
+      "title": "Base Tendency",
+      "type": "string"
+    },
+    "exceptions": {
+      "items": {
+        "$ref": "#/$defs/MirrorException"
+      },
+      "title": "Exceptions",
+      "type": "array"
+    },
+    "evidence_scope": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence Scope",
+      "type": "array"
+    },
+    "precision": {
+      "$ref": "#/$defs/MirrorPrecision"
+    },
+    "supporting_fact_ids": {
+      "items": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "title": "Supporting Fact Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "dimension",
+    "base_tendency",
+    "precision"
+  ],
+  "title": "MirrorTrait",
+  "type": "object"
+}

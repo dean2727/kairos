@@ -54,6 +54,10 @@ class MemorySettings(BaseSettings):
             a broken-commitment fact at/above which the gate sees
             ``broken_commitment`` (the constitution scopes it to the turn's
             topic).
+        mirror_confirm_step: How much one Mirror confirm raises the
+            user-confirmed channel (capped by behavioral on checkable claims).
+        mirror_contest_widen: Multiplicative factor a contest applies to every
+            precision channel — re-widening, not deletion.
     """
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
@@ -80,6 +84,8 @@ class MemorySettings(BaseSettings):
     commitment_relevance_threshold: float = Field(
         0.35, validation_alias="KAIROS_COMMITMENT_RELEVANCE_THRESHOLD"
     )
+    mirror_confirm_step: float = Field(0.25, validation_alias="KAIROS_MIRROR_CONFIRM_STEP")
+    mirror_contest_widen: float = Field(0.5, validation_alias="KAIROS_MIRROR_CONTEST_WIDEN")
 
     @field_validator("model", mode="before")
     @classmethod

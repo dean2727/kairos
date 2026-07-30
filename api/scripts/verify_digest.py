@@ -351,6 +351,20 @@ class FakeRepository:
             return None
         return max(self.narratives, key=lambda narrative: narrative.version)
 
+    async def get_mirror_actions(self, user_id: uuid.UUID) -> list:
+        """Return an empty Mirror edit log (N13 is exercised in verify_mirror).
+
+        Args:
+            user_id: The user's id (ignored).
+
+        Returns:
+            No actions.
+
+        Raises:
+            TypeError: Never.
+        """
+        return []
+
 
 def _tape() -> tuple[list[Trace], list[Signal]]:
     """Build the synthetic two-session tape.

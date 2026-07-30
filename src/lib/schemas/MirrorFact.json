@@ -1,0 +1,98 @@
+{
+  "$defs": {
+    "MirrorPrecision": {
+      "description": "Per-channel precision as rendered \u2014 channels never merge.\n\nAttributes:\n    behavioral: What the tape's behavior supports.\n    stated: What the user has said in conversation.\n    user_confirmed: What the user has confirmed in the Mirror.",
+      "properties": {
+        "behavioral": {
+          "title": "Behavioral",
+          "type": "number"
+        },
+        "stated": {
+          "title": "Stated",
+          "type": "number"
+        },
+        "user_confirmed": {
+          "title": "User Confirmed",
+          "type": "number"
+        }
+      },
+      "required": [
+        "behavioral",
+        "stated",
+        "user_confirmed"
+      ],
+      "title": "MirrorPrecision",
+      "type": "object"
+    }
+  },
+  "description": "One digest fact as the Mirror renders it.\n\nAttributes:\n    id: Fact id (valid until the next nightly re-derivation).\n    text: The claim.\n    verifiable_by_tape: Whether the tape can check this claim.\n    precision: Per-channel confidence weights.\n    commitment_status: ``kept`` / ``broken`` / ``open`` on\n        commitment-shaped facts, else null.\n    disputed: Whether the user has contested it.\n    tension: A surfaced claim-vs-tape conflict, if a confirm collided\n        with the record.\n    supporting_trace_ids: The tape rows behind the claim.\n    last_attested_at: When evidence last touched this fact.",
+  "properties": {
+    "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "verifiable_by_tape": {
+      "title": "Verifiable By Tape",
+      "type": "boolean"
+    },
+    "precision": {
+      "$ref": "#/$defs/MirrorPrecision"
+    },
+    "commitment_status": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Commitment Status"
+    },
+    "disputed": {
+      "title": "Disputed",
+      "type": "boolean"
+    },
+    "tension": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tension"
+    },
+    "supporting_trace_ids": {
+      "items": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "title": "Supporting Trace Ids",
+      "type": "array"
+    },
+    "last_attested_at": {
+      "format": "date-time",
+      "title": "Last Attested At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "text",
+    "verifiable_by_tape",
+    "precision",
+    "disputed",
+    "last_attested_at"
+  ],
+  "title": "MirrorFact",
+  "type": "object"
+}

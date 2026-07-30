@@ -16,6 +16,13 @@ from pydantic import BaseModel
 
 from kairos.agent.messages import AgentStateMessage, PushToTalkMessage
 from kairos.logging_conf import setup_logging
+from kairos.service.mirror_schemas import (
+    AnnotateRequest,
+    MirrorFact,
+    MirrorResponse,
+    MirrorTrait,
+    TapeResponse,
+)
 from kairos.service.schemas import HealthResponse, SessionRequest, SessionResponse
 
 logger = logging.getLogger(__name__)
@@ -29,6 +36,12 @@ _MODELS: tuple[type[BaseModel], ...] = (
     HealthResponse,
     PushToTalkMessage,
     AgentStateMessage,
+    # N13 — the Mirror. Nested models ride along in each schema's $defs.
+    MirrorResponse,
+    MirrorFact,
+    MirrorTrait,
+    AnnotateRequest,
+    TapeResponse,
 )
 
 

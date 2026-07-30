@@ -1,0 +1,266 @@
+{
+  "$defs": {
+    "MirrorDie": {
+      "description": "One arm's posterior summarized for the dice board.\n\nAttributes:\n    arm: The move's name.\n    mean: Posterior mean at a neutral turn (the bias term).\n    stdev: Posterior standard deviation at the same point \u2014 the visible\n        error bar, which narrows on demonstrated accuracy only.\n    observation_count: How many outcomes have updated this die.",
+      "properties": {
+        "arm": {
+          "title": "Arm",
+          "type": "string"
+        },
+        "mean": {
+          "title": "Mean",
+          "type": "number"
+        },
+        "stdev": {
+          "title": "Stdev",
+          "type": "number"
+        },
+        "observation_count": {
+          "title": "Observation Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "arm",
+        "mean",
+        "stdev",
+        "observation_count"
+      ],
+      "title": "MirrorDie",
+      "type": "object"
+    },
+    "MirrorException": {
+      "description": "One if-then carve-out on a trait.\n\nAttributes:\n    context: The situation the exception covers.\n    direction: How the tendency adjusts there.\n    user_attested: True when the user supplied it as an annotation \u2014 a\n        hypothesis the tape is still testing.",
+      "properties": {
+        "context": {
+          "title": "Context",
+          "type": "string"
+        },
+        "direction": {
+          "title": "Direction",
+          "type": "string"
+        },
+        "user_attested": {
+          "title": "User Attested",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "context",
+        "direction",
+        "user_attested"
+      ],
+      "title": "MirrorException",
+      "type": "object"
+    },
+    "MirrorFact": {
+      "description": "One digest fact as the Mirror renders it.\n\nAttributes:\n    id: Fact id (valid until the next nightly re-derivation).\n    text: The claim.\n    verifiable_by_tape: Whether the tape can check this claim.\n    precision: Per-channel confidence weights.\n    commitment_status: ``kept`` / ``broken`` / ``open`` on\n        commitment-shaped facts, else null.\n    disputed: Whether the user has contested it.\n    tension: A surfaced claim-vs-tape conflict, if a confirm collided\n        with the record.\n    supporting_trace_ids: The tape rows behind the claim.\n    last_attested_at: When evidence last touched this fact.",
+      "properties": {
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "verifiable_by_tape": {
+          "title": "Verifiable By Tape",
+          "type": "boolean"
+        },
+        "precision": {
+          "$ref": "#/$defs/MirrorPrecision"
+        },
+        "commitment_status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commitment Status"
+        },
+        "disputed": {
+          "title": "Disputed",
+          "type": "boolean"
+        },
+        "tension": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tension"
+        },
+        "supporting_trace_ids": {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": "Supporting Trace Ids",
+          "type": "array"
+        },
+        "last_attested_at": {
+          "format": "date-time",
+          "title": "Last Attested At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "verifiable_by_tape",
+        "precision",
+        "disputed",
+        "last_attested_at"
+      ],
+      "title": "MirrorFact",
+      "type": "object"
+    },
+    "MirrorNarrative": {
+      "description": "The narrative synthesis, expression-only.\n\nAttributes:\n    text: The cited free-text profile.\n    version: Monotonic derivation version.\n    created_at: When this version was derived.",
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "version",
+        "created_at"
+      ],
+      "title": "MirrorNarrative",
+      "type": "object"
+    },
+    "MirrorPrecision": {
+      "description": "Per-channel precision as rendered \u2014 channels never merge.\n\nAttributes:\n    behavioral: What the tape's behavior supports.\n    stated: What the user has said in conversation.\n    user_confirmed: What the user has confirmed in the Mirror.",
+      "properties": {
+        "behavioral": {
+          "title": "Behavioral",
+          "type": "number"
+        },
+        "stated": {
+          "title": "Stated",
+          "type": "number"
+        },
+        "user_confirmed": {
+          "title": "User Confirmed",
+          "type": "number"
+        }
+      },
+      "required": [
+        "behavioral",
+        "stated",
+        "user_confirmed"
+      ],
+      "title": "MirrorPrecision",
+      "type": "object"
+    },
+    "MirrorTrait": {
+      "description": "One conditioned trait as the Mirror renders it.\n\nAttributes:\n    id: Trait id (valid until the next nightly re-derivation).\n    dimension: The tendency's name.\n    base_tendency: The tendency in plain words.\n    exceptions: Visible if-then carve-outs.\n    evidence_scope: Contexts the evidence actually covers.\n    precision: Per-channel confidence weights (diversity-weighted).\n    supporting_fact_ids: The facts behind the tendency.",
+      "properties": {
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "dimension": {
+          "title": "Dimension",
+          "type": "string"
+        },
+        "base_tendency": {
+          "title": "Base Tendency",
+          "type": "string"
+        },
+        "exceptions": {
+          "items": {
+            "$ref": "#/$defs/MirrorException"
+          },
+          "title": "Exceptions",
+          "type": "array"
+        },
+        "evidence_scope": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Scope",
+          "type": "array"
+        },
+        "precision": {
+          "$ref": "#/$defs/MirrorPrecision"
+        },
+        "supporting_fact_ids": {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": "Supporting Fact Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "dimension",
+        "base_tendency",
+        "precision"
+      ],
+      "title": "MirrorTrait",
+      "type": "object"
+    }
+  },
+  "description": "Everything the Mirror page renders.\n\nAttributes:\n    facts: The digest facts, most recently attested first.\n    traits: The conditioned traits, strongest first.\n    narrative: The latest narrative, if one has been derived.\n    dice: One posterior summary per arm the user has data for.",
+  "properties": {
+    "facts": {
+      "items": {
+        "$ref": "#/$defs/MirrorFact"
+      },
+      "title": "Facts",
+      "type": "array"
+    },
+    "traits": {
+      "items": {
+        "$ref": "#/$defs/MirrorTrait"
+      },
+      "title": "Traits",
+      "type": "array"
+    },
+    "narrative": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MirrorNarrative"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "dice": {
+      "items": {
+        "$ref": "#/$defs/MirrorDie"
+      },
+      "title": "Dice",
+      "type": "array"
+    }
+  },
+  "title": "MirrorResponse",
+  "type": "object"
+}

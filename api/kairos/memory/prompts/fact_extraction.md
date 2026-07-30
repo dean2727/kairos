@@ -9,8 +9,7 @@ Extract atomic facts about the person. Rules:
 
 - One claim per fact, stated plainly in third person ("Committed to the gym
   three times a week", "Changes the subject after being challenged").
-- `channel` is where the evidence comes from: "stated" when the person said
-  it in so many words; "behavioral" when it is inferred from what they did
+- `channel` is where the evidence comes from: "stated" when the person explicitly  said it in their words; "behavioral" when it is inferred from what they did
   (signals, follow-through, patterns across turns) rather than what they said.
 - `verifiable_by_tape` is true when future conversation could confirm or
   refute the claim (actions, commitments, follow-through), false for

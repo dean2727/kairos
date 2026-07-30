@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 
 from kairos.memory.facts import derive_facts
 from kairos.memory.llm import DigestLLMClient, default_digest_client
+from kairos.memory.mirror import replay_mirror_actions
 from kairos.memory.narrative import derive_narrative
 from kairos.memory.settings import MemorySettings, memory_settings
 from kairos.memory.traits import derive_traits
@@ -99,10 +100,18 @@ async def run_digest(
 
     with _stage(latencies, "facts"):
         facts = await derive_facts(user_id, traces, signals, llm, cfg)
-        await repo.replace_digest_facts(user_id, [item.fact for item in facts])
 
     with _stage(latencies, "traits"):
         traits = await derive_traits(user_id, facts, llm, cfg)
+
+    # The user's Mirror edits re-apply onto the fresh derivation before it is
+    # persisted, so confirm/contest/annotate survive the wholesale replace.
+    with _stage(latencies, "mirror"):
+        actions = await repo.get_mirror_actions(user_id)
+        replayed_facts, traits, _ = replay_mirror_actions(
+            actions, [item.fact for item in facts], traits, cfg
+        )
+        await repo.replace_digest_facts(user_id, replayed_facts)
         await repo.replace_traits(user_id, traits)
 
     with _stage(latencies, "narrative"):

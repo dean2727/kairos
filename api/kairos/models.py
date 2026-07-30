@@ -152,6 +152,9 @@ class DigestFact(BaseModel):
     precision: ChannelPrecision = Field(default_factory=ChannelPrecision)
     commitment_status: CommitmentStatus | None = None
     disputed: bool = False
+    # A confirm that conflicts with the tape surfaces here instead of
+    # averaging into precision (N13: "surface, don't average").
+    tension: str | None = None
     supporting_trace_ids: list[uuid.UUID] = Field(default_factory=list)
     last_attested_at: datetime = Field(default_factory=_utcnow)
     created_at: datetime = Field(default_factory=_utcnow)
@@ -196,6 +199,33 @@ class Narrative(BaseModel):
     cited_trait_ids: list[uuid.UUID] = Field(default_factory=list)
     cited_fact_ids: list[uuid.UUID] = Field(default_factory=list)
     version: int = 1
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class MirrorActionKind(StrEnum):
+    """What the user did to a memory item in the Mirror."""
+
+    CONFIRM = "confirm"
+    CONTEST = "contest"
+    ANNOTATE = "annotate"
+
+
+class MirrorAction(BaseModel):
+    """One Mirror edit, kept append-only so nightly re-derivation can replay it.
+
+    Digests are replaced wholesale every run (standing rule 4); the negotiated
+    record survives because actions target *content* (fact embedding, trait
+    dimension), not row ids, and are re-applied onto each fresh derivation.
+    """
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    user_id: uuid.UUID
+    kind: MirrorActionKind
+    fact_text: str | None = None
+    fact_embedding: list[float] | None = None
+    dimension: str | None = None
+    # Annotate: the parsed if-then {"context": ..., "direction": ...}.
+    payload: dict = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=_utcnow)
 
 

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from kairos.db.orm import (
     DetectorReliabilityRow,
     DigestFactRow,
+    MirrorActionRow,
     NarrativeRow,
     SignalRow,
     ThetaRow,
@@ -23,6 +24,8 @@ from kairos.models import (
     DetectorReliability,
     DigestFact,
     FeatureValue,
+    MirrorAction,
+    MirrorActionKind,
     Narrative,
     Signal,
     Trace,
@@ -275,6 +278,33 @@ class PostgresRepository:
             logger.exception("get_traces failed")
             raise RepositoryError(f"get_traces failed: {exc}") from exc
 
+    async def get_traces_by_ids(self, trace_ids: list[uuid.UUID]) -> list[Trace]:
+        """See ``Repository.get_traces_by_ids``.
+
+        Args:
+            trace_ids: The traces to fetch.
+
+        Returns:
+            Matching traces, oldest first.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        if not trace_ids:
+            return []
+        try:
+            stmt = (
+                select(TraceRow)
+                .where(TraceRow.id.in_(trace_ids))
+                .order_by(TraceRow.created_at.asc())
+            )
+            async with self._sessions() as session:
+                rows = (await session.execute(stmt)).scalars()
+                return [self._trace_from_row(row) for row in rows]
+        except Exception as exc:
+            logger.exception("get_traces_by_ids failed")
+            raise RepositoryError(f"get_traces_by_ids failed: {exc}") from exc
+
     async def add_signal(self, signal: Signal) -> None:
         """See ``Repository.add_signal``.
 
@@ -398,6 +428,7 @@ class PostgresRepository:
                             None if fact.commitment_status is None else fact.commitment_status.value
                         ),
                         disputed=fact.disputed,
+                        tension=fact.tension,
                         supporting_trace_ids=[str(tid) for tid in fact.supporting_trace_ids],
                         last_attested_at=fact.last_attested_at,
                         created_at=fact.created_at,
@@ -448,6 +479,7 @@ class PostgresRepository:
                             else CommitmentStatus(row.commitment_status)
                         ),
                         disputed=row.disputed,
+                        tension=row.tension,
                         supporting_trace_ids=[uuid.UUID(tid) for tid in row.supporting_trace_ids],
                         last_attested_at=row.last_attested_at,
                         created_at=row.created_at,
@@ -457,6 +489,33 @@ class PostgresRepository:
         except Exception as exc:
             logger.exception("get_digest_facts failed")
             raise RepositoryError(f"get_digest_facts failed: {exc}") from exc
+
+    async def update_digest_fact(self, fact: DigestFact) -> None:
+        """See ``Repository.update_digest_fact``.
+
+        Args:
+            fact: The fact with its updated fields.
+
+        Raises:
+            NotFoundError: If the fact does not exist.
+            RepositoryError: On connection failure.
+        """
+        try:
+            async with self._sessions.begin() as session:
+                row = await session.get(DigestFactRow, fact.id)
+                if row is None:
+                    raise NotFoundError(f"fact {fact.id} not found")
+                row.precision_behavioral = fact.precision.behavioral
+                row.precision_stated = fact.precision.stated
+                row.precision_user_confirmed = fact.precision.user_confirmed
+                row.disputed = fact.disputed
+                row.tension = fact.tension
+                row.last_attested_at = fact.last_attested_at
+        except NotFoundError:
+            raise
+        except Exception as exc:
+            logger.exception("update_digest_fact failed")
+            raise RepositoryError(f"update_digest_fact failed: {exc}") from exc
 
     async def replace_traits(self, user_id: uuid.UUID, traits: list[Trait]) -> None:
         """See ``Repository.replace_traits``.
@@ -529,6 +588,97 @@ class PostgresRepository:
         except Exception as exc:
             logger.exception("get_traits failed")
             raise RepositoryError(f"get_traits failed: {exc}") from exc
+
+    async def update_trait(self, trait: Trait) -> None:
+        """See ``Repository.update_trait``.
+
+        Args:
+            trait: The trait with its updated fields.
+
+        Raises:
+            NotFoundError: If the trait does not exist.
+            RepositoryError: On connection failure.
+        """
+        try:
+            async with self._sessions.begin() as session:
+                row = await session.get(TraitRow, trait.id)
+                if row is None:
+                    raise NotFoundError(f"trait {trait.id} not found")
+                row.exceptions = [exc_.model_dump(mode="json") for exc_ in trait.exceptions]
+                row.precision_behavioral = trait.precision.behavioral
+                row.precision_stated = trait.precision.stated
+                row.precision_user_confirmed = trait.precision.user_confirmed
+        except NotFoundError:
+            raise
+        except Exception as exc:
+            logger.exception("update_trait failed")
+            raise RepositoryError(f"update_trait failed: {exc}") from exc
+
+    async def add_mirror_action(self, action: MirrorAction) -> None:
+        """See ``Repository.add_mirror_action``.
+
+        Args:
+            action: The action to persist.
+
+        Raises:
+            RepositoryError: On connection failure or missing user.
+        """
+        try:
+            async with self._sessions.begin() as session:
+                session.add(
+                    MirrorActionRow(
+                        id=action.id,
+                        user_id=action.user_id,
+                        kind=action.kind.value,
+                        fact_text=action.fact_text,
+                        fact_embedding=action.fact_embedding,
+                        dimension=action.dimension,
+                        payload=dict(action.payload),
+                        created_at=action.created_at,
+                    )
+                )
+        except Exception as exc:
+            logger.exception("add_mirror_action failed")
+            raise RepositoryError(f"add_mirror_action failed: {exc}") from exc
+
+    async def get_mirror_actions(self, user_id: uuid.UUID) -> list[MirrorAction]:
+        """See ``Repository.get_mirror_actions``.
+
+        Args:
+            user_id: The user's id.
+
+        Returns:
+            The user's actions, oldest first.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        try:
+            stmt = (
+                select(MirrorActionRow)
+                .where(MirrorActionRow.user_id == user_id)
+                .order_by(MirrorActionRow.created_at.asc())
+            )
+            async with self._sessions() as session:
+                rows = (await session.execute(stmt)).scalars()
+                return [
+                    MirrorAction(
+                        id=row.id,
+                        user_id=row.user_id,
+                        kind=MirrorActionKind(row.kind),
+                        fact_text=row.fact_text,
+                        fact_embedding=(
+                            None if row.fact_embedding is None else list(row.fact_embedding)
+                        ),
+                        dimension=row.dimension,
+                        payload=row.payload,
+                        created_at=row.created_at,
+                    )
+                    for row in rows
+                ]
+        except Exception as exc:
+            logger.exception("get_mirror_actions failed")
+            raise RepositoryError(f"get_mirror_actions failed: {exc}") from exc
 
     async def add_narrative(self, narrative: Narrative) -> None:
         """See ``Repository.add_narrative``.

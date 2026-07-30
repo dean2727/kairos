@@ -1,0 +1,48 @@
+{
+  "$defs": {
+    "TapeExcerpt": {
+      "description": "One tape row backing a claim.\n\nAttributes:\n    transcript: What the user said that turn.\n    response: What Kairos said back, if the turn completed.\n    created_at: When the turn happened.",
+      "properties": {
+        "transcript": {
+          "title": "Transcript",
+          "type": "string"
+        },
+        "response": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Response"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "transcript",
+        "created_at"
+      ],
+      "title": "TapeExcerpt",
+      "type": "object"
+    }
+  },
+  "description": "The tape excerpts behind one fact.\n\nAttributes:\n    excerpts: The supporting turns, oldest first.",
+  "properties": {
+    "excerpts": {
+      "items": {
+        "$ref": "#/$defs/TapeExcerpt"
+      },
+      "title": "Excerpts",
+      "type": "array"
+    }
+  },
+  "title": "TapeResponse",
+  "type": "object"
+}

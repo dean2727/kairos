@@ -12,6 +12,7 @@ from kairos.models import (
     ArmPosterior,
     DetectorReliability,
     DigestFact,
+    MirrorAction,
     Narrative,
     Signal,
     Trace,
@@ -141,6 +142,20 @@ class Repository(Protocol):
         """
         ...
 
+    async def get_traces_by_ids(self, trace_ids: list[uuid.UUID]) -> list[Trace]:
+        """Fetch specific traces (the Mirror's show-me-the-tape click-through).
+
+        Args:
+            trace_ids: The traces to fetch.
+
+        Returns:
+            Matching traces, oldest first; missing ids are silently absent.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        ...
+
     async def add_signal(self, signal: Signal) -> None:
         """Persist a behavioral signal.
 
@@ -209,6 +224,18 @@ class Repository(Protocol):
         """
         ...
 
+    async def update_digest_fact(self, fact: DigestFact) -> None:
+        """Rewrite one fact in place (a Mirror confirm/contest between digests).
+
+        Args:
+            fact: The fact with its updated fields.
+
+        Raises:
+            NotFoundError: If the fact does not exist.
+            RepositoryError: On connection failure.
+        """
+        ...
+
     async def replace_traits(self, user_id: uuid.UUID, traits: list[Trait]) -> None:
         """Atomically replace a user's traits (re-derived from facts).
 
@@ -229,6 +256,43 @@ class Repository(Protocol):
 
         Returns:
             The user's traits.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        ...
+
+    async def update_trait(self, trait: Trait) -> None:
+        """Rewrite one trait in place (a Mirror annotation between digests).
+
+        Args:
+            trait: The trait with its updated fields.
+
+        Raises:
+            NotFoundError: If the trait does not exist.
+            RepositoryError: On connection failure.
+        """
+        ...
+
+    async def add_mirror_action(self, action: MirrorAction) -> None:
+        """Append one Mirror edit to the replay log.
+
+        Args:
+            action: The action to persist.
+
+        Raises:
+            RepositoryError: On connection failure or missing user.
+        """
+        ...
+
+    async def get_mirror_actions(self, user_id: uuid.UUID) -> list[MirrorAction]:
+        """Fetch a user's Mirror edits, oldest first (replay order).
+
+        Args:
+            user_id: The user's id.
+
+        Returns:
+            The user's actions in the order they were made.
 
         Raises:
             RepositoryError: On connection failure.

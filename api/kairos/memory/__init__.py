@@ -7,6 +7,23 @@ readers (standing rule 9).
 """
 
 from kairos.memory.derive import DigestResult, run_digest
+from kairos.memory.mirror import (
+    apply_annotation,
+    apply_confirm,
+    apply_contest,
+    parse_annotation,
+    replay_mirror_actions,
+)
 from kairos.memory.retrieval import MemoryStore, TurnMemory
 
-__all__ = ["DigestResult", "MemoryStore", "TurnMemory", "run_digest"]
+__all__ = [
+    "DigestResult",
+    "MemoryStore",
+    "TurnMemory",
+    "apply_annotation",
+    "apply_confirm",
+    "apply_contest",
+    "parse_annotation",
+    "replay_mirror_actions",
+    "run_digest",
+]
