@@ -165,7 +165,9 @@ def _trait_precision(
     Per channel: the weighted mean of supporting facts' channel precision,
     scaled by ``d / (d + 1)`` for ``d`` distinct context clusters — ten facts
     from one repeated situation stay close to one datum counted ten times —
-    then multiplied by the diffuse-contradiction haircut.
+    then by the surviving evidence mass (so change-point demotion widens the
+    prior even when fact strengths are uniform), then by the
+    diffuse-contradiction haircut.
 
     Args:
         congruent: Facts supporting the base tendency.
@@ -181,6 +183,7 @@ def _trait_precision(
             are positive.
     """
     total_weight = sum(weights[item.fact.id] for item in congruent)
+    mass = total_weight / len(congruent)
     diversity_factor = diversity / (diversity + 1)
     values = {}
     for name in _CHANNELS:
@@ -188,7 +191,7 @@ def _trait_precision(
             sum(getattr(item.fact.precision, name) * weights[item.fact.id] for item in congruent)
             / total_weight
         )
-        values[name] = strength * diversity_factor * haircut
+        values[name] = strength * diversity_factor * mass * haircut
     return ChannelPrecision(**values)
 
 
