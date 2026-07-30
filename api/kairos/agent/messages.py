@@ -1,0 +1,54 @@
+"""The app-message protocol between the browser and the agent (N8/N10).
+
+Both directions are Pydantic models: inbound because it is untrusted client
+input and must be validated before it moves a turn boundary, outbound because
+the frontend's TypeScript types are generated from these schemas rather than
+hand-maintained alongside them.
+"""
+
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+PTT_MESSAGE_TYPE = "kairos.ptt"
+STATE_MESSAGE_TYPE = "kairos.state"
+
+
+class TurnState(StrEnum):
+    """Where the conversation is, as far as the agent knows.
+
+    The frontend's turn machine mirrors these states; ``deciding`` is its own
+    state because the decision layer runs between speech end and first audio,
+    and hiding that would misrepresent what the system is doing.
+    """
+
+    IDLE = "idle"
+    LISTENING = "listening"
+    DECIDING = "deciding"
+    SPEAKING = "speaking"
+
+
+class PushToTalkState(StrEnum):
+    """Whether the client's talk button is held down."""
+
+    DOWN = "down"
+    UP = "up"
+
+
+class PushToTalkMessage(BaseModel):
+    """Client to agent: the talk button changed state."""
+
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["kairos.ptt"] = PTT_MESSAGE_TYPE
+    state: PushToTalkState
+
+
+class AgentStateMessage(BaseModel):
+    """Agent to client: the turn state changed."""
+
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["kairos.state"] = STATE_MESSAGE_TYPE
+    state: TurnState

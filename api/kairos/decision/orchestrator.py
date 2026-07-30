@@ -305,6 +305,7 @@ async def decide(
     model_slug: str | None = None,
     rng: np.random.Generator | None = None,
     seed: int | None = None,
+    persist: bool = True,
 ) -> Decision:
     """Decide one turn end to end and write its trace row.
 
@@ -320,10 +321,13 @@ async def decide(
             defaults to the configured reader slug.
         rng: Injectable numpy generator for deterministic draws.
         seed: Seed for a fresh generator when ``rng`` is absent.
+        persist: Whether to write the trace row here. Speculative callers pass
+            ``False`` and write the row themselves once the turn is settled,
+            so a bet that gets thrown away leaves nothing on the tape.
 
     Returns:
         The :class:`Decision` for this turn, whose trace row is already
-        persisted.
+        persisted unless ``persist`` was ``False``.
 
     Raises:
         PlaybookMissingError: If the winning arm has no playbook.
@@ -382,9 +386,11 @@ async def decide(
 
     # Persistence is timed separately: it is the tape's cost, not the
     # decision's, and only the latter is on the 300ms speech path.
-    persist_started = time.perf_counter()
-    await repo.insert_trace(decision.to_trace())
-    persist_ms = (time.perf_counter() - persist_started) * 1000.0
+    persist_ms = 0.0
+    if persist:
+        persist_started = time.perf_counter()
+        await repo.insert_trace(decision.to_trace())
+        persist_ms = (time.perf_counter() - persist_started) * 1000.0
 
     logger.info(
         "decision user=%s session=%s turn=%d arm=%s feasible=%d stages=%s persist_ms=%.1f",

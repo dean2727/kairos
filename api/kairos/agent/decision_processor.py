@@ -1,0 +1,390 @@
+"""The decision layer on the speech path (N9).
+
+Readers fire speculatively while the user is still talking, so by the time the
+final transcript lands the answer is usually already in hand. On the final, the
+speculative read is reused when the words did not materially move and re-run
+when they did — the whole point being that the winning playbook is chosen
+before the main model is dispatched, not bolted on after.
+
+The chosen playbook reaches the model as a system-instruction delta, which
+leaves the conversation history untouched: each turn gets its own move without
+rewriting what was already said.
+"""
+
+import asyncio
+import logging
+import uuid
+from dataclasses import dataclass
+
+from pipecat.frames.frames import (
+    Frame,
+    InterimTranscriptionFrame,
+    LLMFullResponseEndFrame,
+    LLMFullResponseStartFrame,
+    LLMUpdateSettingsFrame,
+    TextFrame,
+    TranscriptionFrame,
+)
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.services.settings import LLMSettings
+
+from kairos.agent.prosody import SessionTimingTracker
+from kairos.agent.settings import AgentSettings, agent_settings
+from kairos.agent.signals import TurnRecorder
+from kairos.agent.text_similarity import normalize_words, word_similarity
+from kairos.decision.orchestrator import Decision, DecisionRequest, RelationshipState, decide
+from kairos.decision.readers_llm import ReaderLLMClient
+from kairos.decision.readers_types import ReaderInput
+from kairos.repository import Repository, RepositoryError
+from kairos.sensei import SenseiCorpus
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _Speculation:
+    """A decision already in flight for a transcript we have not settled yet."""
+
+    transcript: str
+    task: asyncio.Task
+
+
+class DecisionProcessor(FrameProcessor):
+    """Resolves the per-turn decision between STT and the LLM.
+
+    Placed after the STT service and before the user context aggregator, so the
+    system-instruction delta is in the LLM's hands before the aggregator ends
+    the turn and triggers inference.
+    """
+
+    def __init__(
+        self,
+        *,
+        user_id: uuid.UUID,
+        session_id: uuid.UUID,
+        repo: Repository,
+        timing: SessionTimingTracker,
+        recorder: TurnRecorder,
+        settings: AgentSettings | None = None,
+        corpus: SenseiCorpus | None = None,
+        reader_client: ReaderLLMClient | None = None,
+        model_slug: str | None = None,
+        **kwargs,
+    ) -> None:
+        """Wire the decision layer into a session's pipeline.
+
+        Args:
+            user_id: Whose theta loads the dice.
+            session_id: Conversation these turns belong to.
+            repo: Repository for theta and the tape.
+            timing: Session timing tracker feeding the prosody slots.
+            recorder: Writer for this session's signals and responses.
+            settings: Agent settings; loaded from the environment when omitted.
+            corpus: Sensei corpus override; the orchestrator's process-wide
+                cache is used when omitted.
+            reader_client: Reader LLM client override (inject a mock in tests).
+            model_slug: Model namespace the calibration curves are keyed under;
+                defaults to the configured reader slug.
+            **kwargs: Forwarded to :class:`FrameProcessor`.
+
+        Raises:
+            kairos.config.ConfigError: If agent settings fail validation.
+        """
+        super().__init__(**kwargs)
+        self._user_id = user_id
+        self._session_id = session_id
+        self._repo = repo
+        self._timing = timing
+        self._recorder = recorder
+        self._settings = settings or agent_settings()
+        self._corpus = corpus
+        self._reader_client = reader_client
+        self._model_slug = model_slug
+        self._turn_index = 0
+        self._rephrase_count = 0
+        self._previous_transcript = ""
+        self._speculation: _Speculation | None = None
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        """Speculate on interims, decide on finals, forward everything.
+
+        Args:
+            frame: The frame to process.
+            direction: Direction the frame is travelling.
+
+        Raises:
+            kairos.config.ConfigError: If settings needed mid-turn are invalid.
+        """
+        await super().process_frame(frame, direction)
+
+        if isinstance(frame, InterimTranscriptionFrame):
+            self._maybe_speculate(frame.text)
+        elif isinstance(frame, TranscriptionFrame):
+            await self._settle_turn(frame)
+
+        await self.push_frame(frame, direction)
+
+    def _reader_input(self, transcript: str, rephrase_rate: float) -> ReaderInput:
+        """Assemble what the readers may inspect for this turn.
+
+        Facts and traits stay empty until the memory layer exists (N12); an
+        empty list means the memory-dependent interpretation tiers are skipped
+        rather than fed placeholders.
+
+        Args:
+            transcript: The text being read.
+            rephrase_rate: Share of this session's turns that restated the
+                previous one, including this turn.
+
+        Returns:
+            The turn's :class:`ReaderInput`.
+
+        Raises:
+            pydantic.ValidationError: If a measurement is not coercible.
+        """
+        return ReaderInput(
+            transcript=transcript,
+            prosody=self._timing.prosody(),
+            turn_count=self._turn_index,
+            rephrase_rate=rephrase_rate,
+            baselines=self._timing.baselines(),
+        )
+
+    def _request(self, transcript: str, rephrase_rate: float) -> DecisionRequest:
+        """Build the decision request for one read of this turn.
+
+        Args:
+            transcript: The text being read.
+            rephrase_rate: This session's rephrase rate including this turn.
+
+        Returns:
+            The :class:`DecisionRequest` to hand the orchestrator.
+
+        Raises:
+            pydantic.ValidationError: If a field cannot be coerced.
+        """
+        return DecisionRequest(
+            user_id=self._user_id,
+            session_id=self._session_id,
+            turn_index=self._turn_index,
+            turn=self._reader_input(transcript, rephrase_rate),
+            # Nothing is remembered across sessions yet, so a challenge can only
+            # be grounded in what this conversation has already established.
+            relationship=RelationshipState(has_stated_history=self._turn_index > 0),
+        )
+
+    async def _decide(self, transcript: str, rephrase_rate: float) -> Decision:
+        """Run one decision without writing it to the tape.
+
+        Args:
+            transcript: The text to read.
+            rephrase_rate: This session's rephrase rate including this turn.
+
+        Returns:
+            The resulting :class:`Decision`.
+
+        Raises:
+            kairos.decision.orchestrator.OrchestratorError: If the prompt
+                cannot be compiled.
+            kairos.repository.RepositoryError: If theta cannot be read.
+            kairos.config.ConfigError: If required settings are missing.
+        """
+        return await decide(
+            self._request(transcript, rephrase_rate),
+            self._repo,
+            loaded_corpus=self._corpus,
+            client=self._reader_client,
+            model_slug=self._model_slug,
+            persist=False,
+        )
+
+    def _maybe_speculate(self, transcript: str) -> None:
+        """Start reading an interim transcript if it has enough to read.
+
+        Args:
+            transcript: The interim text.
+
+        Raises:
+            RuntimeError: If the processor's task manager is not set up yet.
+        """
+        if self._speculation is not None:
+            return
+        if len(normalize_words(transcript)) < self._settings.speculative_min_words:
+            return
+        rephrase_rate = self._rephrase_rate(self._is_rephrase(transcript))
+        self._speculation = _Speculation(
+            transcript=transcript,
+            task=self.create_task(self._decide(transcript, rephrase_rate), "speculative_decision"),
+        )
+        logger.debug("speculative read started on %d chars", len(transcript))
+
+    def _is_rephrase(self, transcript: str) -> bool:
+        """Judge whether this turn restates the previous one.
+
+        Args:
+            transcript: This turn's text.
+
+        Returns:
+            ``True`` when the words barely moved from the previous turn.
+
+        Raises:
+            TypeError: If ``transcript`` is not a string.
+        """
+        if not self._previous_transcript:
+            return False
+        similarity = word_similarity(self._previous_transcript, transcript)
+        return similarity >= self._settings.rephrase_similarity_threshold
+
+    def _rephrase_rate(self, current_is_rephrase: bool) -> float:
+        """Compute the session's rephrase rate including the current turn.
+
+        Args:
+            current_is_rephrase: Whether this turn restates the previous one.
+
+        Returns:
+            Share of turns so far that were rephrases.
+
+        Raises:
+            ZeroDivisionError: Never; the denominator counts this turn.
+        """
+        return (self._rephrase_count + int(current_is_rephrase)) / (self._turn_index + 1)
+
+    async def _resolve(self, transcript: str, rephrase_rate: float) -> Decision | None:
+        """Get the decision for a settled transcript, reusing the bet if it held.
+
+        Args:
+            transcript: The final transcript.
+            rephrase_rate: This session's rephrase rate including this turn.
+
+        Returns:
+            The turn's decision, or ``None`` if the layer failed and the turn
+            has to proceed on the previous prompt.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        speculation = self._speculation
+        self._speculation = None
+        if speculation is not None:
+            similarity = word_similarity(speculation.transcript, transcript)
+            if similarity >= self._settings.material_change_threshold:
+                try:
+                    return await speculation.task
+                except Exception:
+                    logger.exception("speculative decision failed; re-reading the final transcript")
+            else:
+                logger.debug("final transcript moved (similarity %.2f); re-reading", similarity)
+                await self.cancel_task(speculation.task)
+        try:
+            return await self._decide(transcript, rephrase_rate)
+        except Exception:
+            logger.exception("decision failed; continuing on the previous system prompt")
+            return None
+
+    async def _settle_turn(self, frame: TranscriptionFrame) -> None:
+        """Decide the turn a final transcript closes, and record it.
+
+        Args:
+            frame: The final transcription frame.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        self._timing.observe_transcript(frame)
+        transcript = frame.text
+        is_rephrase = self._is_rephrase(transcript)
+        rephrase_rate = self._rephrase_rate(is_rephrase)
+
+        decision = await self._resolve(transcript, rephrase_rate)
+        timings = self._timing.prosody()
+        self._timing.commit(timings)
+
+        if decision is not None:
+            # The delta only replaces the system instruction, so the playbook
+            # for this turn lands without touching the conversation history.
+            await self.push_frame(
+                LLMUpdateSettingsFrame(
+                    delta=LLMSettings(system_instruction=decision.system_prompt)
+                ),
+                FrameDirection.DOWNSTREAM,
+            )
+            await self._record(decision, transcript, is_rephrase)
+
+        self._turn_index += 1
+        self._rephrase_count += int(is_rephrase)
+        self._previous_transcript = transcript
+
+    async def _record(self, decision: Decision, transcript: str, is_rephrase: bool) -> None:
+        """Write the turn's trace row and any signal it already carries.
+
+        The trace records the final transcript even when the features came from
+        a speculative read: reuse only happens when the two are not materially
+        different, and the tape's job is to say what the person said.
+
+        Args:
+            decision: The turn's decision.
+            transcript: The final transcript.
+            is_rephrase: Whether this turn restated the previous one.
+
+        Raises:
+            RepositoryError: Never; a failed write is logged and the turn
+                proceeds without learning from it.
+        """
+        settled = decision.model_copy(update={"transcript": transcript})
+        try:
+            await self._repo.insert_trace(settled.to_trace())
+        except RepositoryError:
+            logger.exception(
+                "could not write trace %s; this turn will not be learned from", settled.trace_id
+            )
+            return
+        self._recorder.bind(settled.trace_id)
+        if is_rephrase:
+            await self._recorder.on_rephrase(word_similarity(self._previous_transcript, transcript))
+
+
+class ResponseRecorder(FrameProcessor):
+    """Captures what the model actually said, for the trace row (N11).
+
+    Sits between the LLM and the TTS service so it sees the response text
+    before synthesis consumes it.
+    """
+
+    def __init__(self, *, recorder: TurnRecorder, **kwargs) -> None:
+        """Create the recorder.
+
+        Args:
+            recorder: Writer bound to the current turn's trace row.
+            **kwargs: Forwarded to :class:`FrameProcessor`.
+
+        Raises:
+            TypeError: If ``recorder`` is not a :class:`TurnRecorder`.
+        """
+        super().__init__(**kwargs)
+        self._recorder = recorder
+        self._parts: list[str] = []
+        self._capturing = False
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        """Accumulate response text between the LLM's response boundaries.
+
+        Args:
+            frame: The frame to process.
+            direction: Direction the frame is travelling.
+
+        Raises:
+            RepositoryError: Never; write failures are logged by the recorder.
+        """
+        await super().process_frame(frame, direction)
+
+        if isinstance(frame, LLMFullResponseStartFrame):
+            self._parts = []
+            self._capturing = True
+        elif isinstance(frame, LLMFullResponseEndFrame):
+            self._capturing = False
+            await self._recorder.attach_response("".join(self._parts).strip())
+            self._parts = []
+        elif self._capturing and isinstance(frame, TextFrame):
+            self._parts.append(frame.text)
+
+        await self.push_frame(frame, direction)

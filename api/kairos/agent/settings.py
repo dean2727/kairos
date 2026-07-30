@@ -1,0 +1,93 @@
+"""Operationally tunable knobs for the voice agent (N8/N9).
+
+Model slugs, sample rates, turn-taking timeouts, and every latency budget live
+here so nothing about the realtime path is hardcoded.
+"""
+
+import logging
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from kairos.config import ConfigError
+
+logger = logging.getLogger(__name__)
+
+# Same search order as kairos.config so services run from api/ or the repo root.
+_ENV_FILES = (".env", "../.env")
+
+
+class AgentSettings(BaseSettings):
+    """Voice-pipeline configuration.
+
+    Attributes:
+        bot_name: Display name the agent joins the Daily room under.
+        deepgram_model: Deepgram model slug. Filler words are only available on
+            the Nova general models, so this default is not arbitrary.
+        deepgram_language: BCP-47 language passed to Deepgram.
+        deepgram_filler_words: Preserve "um"/"uh" in the transcript. Off means
+            the filler-rate feature silently reads zero forever.
+        deepgram_smart_format: Deepgram's readability reformatting. Off, because
+            the transcript is measurement data before it is prose.
+        deepgram_profanity_filter: Censor words in the transcript. Off, for the
+            same reason.
+        elevenlabs_model: ElevenLabs model slug.
+        audio_in_sample_rate: Inbound audio rate (Deepgram-facing).
+        audio_out_sample_rate: Outbound audio rate (ElevenLabs-facing).
+        turn_stop_aggregation_ms: How long the turn-stop strategy waits after a
+            final transcript for another one. Push-to-talk already gives an
+            explicit boundary, so this can be far shorter than the default.
+        speculative_min_words: Words an interim transcript needs before the
+            readers fire speculatively.
+        material_change_threshold: Similarity below which a final transcript
+            counts as materially different from the interim we bet on, forcing
+            the readers to re-fire.
+        rephrase_similarity_threshold: Similarity at or above which a turn is
+            logged as a rephrase of the previous one.
+        first_audio_budget_ms: Speech-end to first-audio target; exceeding it
+            logs a warning with the measured value.
+        idle_timeout_s: Seconds of silence after which the session ends itself.
+    """
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
+
+    bot_name: str = Field("Kairos", validation_alias="KAIROS_BOT_NAME")
+    deepgram_model: str = Field("nova-3-general", validation_alias="KAIROS_DEEPGRAM_MODEL")
+    deepgram_language: str = Field("en-US", validation_alias="KAIROS_DEEPGRAM_LANGUAGE")
+    deepgram_filler_words: bool = Field(True, validation_alias="KAIROS_DEEPGRAM_FILLER_WORDS")
+    deepgram_smart_format: bool = Field(False, validation_alias="KAIROS_DEEPGRAM_SMART_FORMAT")
+    deepgram_profanity_filter: bool = Field(
+        False, validation_alias="KAIROS_DEEPGRAM_PROFANITY_FILTER"
+    )
+    elevenlabs_model: str = Field("eleven_flash_v2_5", validation_alias="KAIROS_ELEVENLABS_MODEL")
+    audio_in_sample_rate: int = Field(16000, validation_alias="KAIROS_AUDIO_IN_SAMPLE_RATE")
+    audio_out_sample_rate: int = Field(24000, validation_alias="KAIROS_AUDIO_OUT_SAMPLE_RATE")
+    turn_stop_aggregation_ms: int = Field(250, validation_alias="KAIROS_TURN_STOP_AGGREGATION_MS")
+    speculative_min_words: int = Field(4, validation_alias="KAIROS_SPECULATIVE_MIN_WORDS")
+    material_change_threshold: float = Field(
+        0.8, validation_alias="KAIROS_MATERIAL_CHANGE_THRESHOLD"
+    )
+    rephrase_similarity_threshold: float = Field(
+        0.8, validation_alias="KAIROS_REPHRASE_SIMILARITY_THRESHOLD"
+    )
+    first_audio_budget_ms: int = Field(1200, validation_alias="KAIROS_FIRST_AUDIO_BUDGET_MS")
+    idle_timeout_s: int = Field(300, validation_alias="KAIROS_SESSION_IDLE_TIMEOUT_S")
+
+
+@lru_cache
+def agent_settings() -> AgentSettings:
+    """Load and cache the voice-agent settings.
+
+    Returns:
+        Validated agent settings (all fields have defaults).
+
+    Raises:
+        ConfigError: If a provided override fails type validation
+            (wraps the underlying ``pydantic.ValidationError``).
+    """
+    try:
+        return AgentSettings()
+    except Exception as exc:
+        logger.exception("agent settings failed validation")
+        raise ConfigError(f"agent settings invalid: {exc}") from exc
