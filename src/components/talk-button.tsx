@@ -49,12 +49,15 @@ export function TalkButton({ enabled, onStart, onEnd }: TalkButtonProps) {
   }, [enabled, onEnd, onStart]);
 
   useEffect(() => {
-    const isTyping = (target: EventTarget | null): boolean =>
+    // Skip elements space already operates (buttons, links, inputs): letting
+    // both the native activation and this handler fire would toggle twice.
+    const spaceBelongsTo = (target: EventTarget | null): boolean =>
       target instanceof HTMLElement &&
-      (target.isContentEditable || ["INPUT", "TEXTAREA"].includes(target.tagName));
+      (target.isContentEditable ||
+        ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A"].includes(target.tagName));
 
     const down = (event: KeyboardEvent) => {
-      if (event.code !== "Space" || event.repeat || isTyping(event.target)) return;
+      if (event.code !== "Space" || event.repeat || spaceBelongsTo(event.target)) return;
       event.preventDefault();
       toggle();
     };
