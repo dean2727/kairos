@@ -10,7 +10,7 @@ api:
 		uv run uvicorn kairos.service.app:app --reload --reload-dir kairos --port 8000
 
 web:
-	cd src && bun dev
+	set -a && . ./.env && set +a && cd src && bun dev
 
 reset-tape:
 	cd api && PYTHONPATH=$$PWD uv run python scripts/reset_tape.py --yes

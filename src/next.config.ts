@@ -7,6 +7,12 @@ import path from "path";
 loadEnvConfig(path.join(__dirname, ".."));
 
 const nextConfig: NextConfig = {
+  // Turbopack's NEXT_PUBLIC_* inlining does not pick up process.env mutations
+  // from loadEnvConfig above — pin the browser-facing ones explicitly.
+  env: {
+    NEXT_PUBLIC_GOOGLE_CLIENT_ID: process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? "",
+    NEXT_PUBLIC_KAIROS_API_URL: process.env.NEXT_PUBLIC_KAIROS_API_URL ?? "",
+  },
   // Slim runtime image for Railway (see src/Dockerfile).
   output: "standalone",
   // Pin the app root so Turbopack does not walk up to a parent lockfile
