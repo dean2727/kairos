@@ -353,6 +353,65 @@ grep -E "barge-in|silent|speculative|re-reading|first-audio" api/logs/kairos.log
 - The first press after connect is where a clipped opening word would show up; the
   250ms mic-close tail only protects the *end* of speech.
 
+## Deployment (Railway)
+
+Deployed as four services in the Railway project `kairos`:
+
+| Service | What it is | URL |
+|---|---|---|
+| `api` | FastAPI + Pipecat agents (`api/Dockerfile`) | https://api-production-a3a0.up.railway.app |
+| `web` | Next.js standalone build (`src/Dockerfile`) | https://web-production-bec67d.up.railway.app |
+| `pgvector` | Postgres 17 + pgvector, private network only | — |
+| `digest` | One-shot nightly derivation; no schedule set | — |
+
+Prereq: `brew install railway && railway login`, then `railway link --project kairos`.
+
+### Shipping a change
+
+`railway up` uploads the working tree, not git HEAD — uncommitted edits deploy too.
+
+```bash
+make deploy-api m="what changed"    # backend
+make deploy-web m="what changed"    # frontend
+make deploy-all m="what changed"    # both
+```
+
+`api` runs `alembic upgrade head` as a pre-deploy step, so migrations apply before the
+new container serves traffic. A failed migration fails the deploy and keeps the old
+container up.
+
+The frontend bakes `NEXT_PUBLIC_KAIROS_API_URL` into the client bundle at build time, so
+changing that variable needs a rebuild (`make deploy-web`), not just a restart.
+
+### Running the digest in production
+
+The service has no `cronSchedule`; redeploying it is the manual invoke, and it exits
+when the job finishes.
+
+```bash
+make run-digest-prod m="nightly derivation"
+railway logs --service digest --lines 50
+```
+
+### Checking on it
+
+```bash
+curl https://api-production-a3a0.up.railway.app/health
+railway logs --service api --lines 100
+railway deployment list --service api --json
+```
+
+### Configuration notes
+
+- Start commands are shell-wrapped (`sh -c "... ${PORT:-8000}"`). Railway runs
+  `startCommand` without a shell, so a bare `$PORT` is passed literally and uvicorn
+  rejects it.
+- `KAIROS_ALLOWED_ORIGINS` on `api` must contain the `web` origin or the browser is
+  blocked by CORS.
+- `digest` sets `railwayConfigFile` to `api/railway.digest.json`; otherwise it inherits
+  `api/railway.json` and fails the API's `/health` check, which a one-shot job never
+  answers.
+
 ## Development
 
 - Python: `cd api && uv run ruff check . && uv run ruff format .`

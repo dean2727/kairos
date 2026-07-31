@@ -1,4 +1,4 @@
-.PHONY: api web reset-tape show-tape digest
+.PHONY: api web reset-tape show-tape digest deploy-api deploy-web deploy-all run-digest-prod
 
 # PYTHONPATH mirrors api/.envrc. Needed for `uv run python scripts/...` because
 # those put scripts/ on sys.path[0], and the editable .pth is often UF_HIDDEN
@@ -20,3 +20,19 @@ show-tape:
 
 digest:
 	cd api && PYTHONPATH=$$PWD uv run python scripts/run_digest.py
+
+# Railway deploys upload the working tree (not git HEAD), so commit first if you
+# want the deployed image to match a revision. api/ carries alembic upgrade head
+# as a pre-deploy step; web/ bakes NEXT_PUBLIC_KAIROS_API_URL at build time.
+
+deploy-api:
+	railway up ./api --path-as-root --service api --ci -m "$(m)"
+
+deploy-web:
+	railway up ./src --path-as-root --service web --ci -m "$(m)"
+
+deploy-all: deploy-api deploy-web
+
+# One-shot job: redeploying the digest service is how you invoke it.
+run-digest-prod:
+	railway up ./api --path-as-root --service digest --ci -m "$(m)"
