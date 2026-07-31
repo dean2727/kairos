@@ -67,6 +67,16 @@ KAIROS_JWT_SECRET=$(openssl rand -hex 32)   # already generated in .env
 While the consent screen is in *Testing*, only accounts listed under **Audience → Test users**
 can sign in. Add your own address there, or publish the app.
 
+Check the half Kairos owns — token round trip, forged and expired tokens refused, and every
+data route closed to anonymous callers. No Google account or network needed:
+
+```bash
+cd api && uv run python scripts/verify_auth.py
+```
+
+It ends with `auth verification passed`. One `DecodeError` traceback in the middle is
+expected — that is a deliberately junk token being rejected and logged.
+
 How it works: Google Identity Services hands the browser an ID token, `POST /auth/google`
 verifies it against Google's public keys, upserts the user on Google's `sub`, and returns a
 Kairos JWT (`KAIROS_JWT_TTL_DAYS`, default 30). There is no refresh flow — when the token

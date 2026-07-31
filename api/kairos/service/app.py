@@ -19,7 +19,12 @@ from kairos.logging_conf import setup_logging
 from kairos.memory.llm import DigestLLMClient, default_digest_client
 from kairos.models import User
 from kairos.repository import PostgresRepository, Repository, RepositoryError
-from kairos.service.auth import CurrentUser, InvalidGoogleTokenError, sign_in_with_google
+from kairos.service.auth import (
+    CurrentUser,
+    InvalidGoogleTokenError,
+    auth_settings,
+    sign_in_with_google,
+)
 from kairos.service.daily import DailyClient
 from kairos.service.mirror import router as mirror_router
 from kairos.service.schemas import (
@@ -95,6 +100,9 @@ def create_app(
             kairos.config.ConfigError: If required settings are missing at boot.
         """
         setup_logging()
+        # Fail on boot rather than 500 per request: without these, every
+        # authenticated route is broken and sign-in cannot work at all.
+        auth_settings()
         app.state.digest_client = digest_client or default_digest_client
         if manager is not None:
             app.state.sessions = manager
