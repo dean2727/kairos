@@ -17,7 +17,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict
 
 from kairos.decision.readers_local import embed_texts
-from kairos.memory.llm import DigestLLMClient, load_memory_prompt
+from kairos.memory.llm import DigestLLMClient, render_memory_prompt
 from kairos.memory.settings import MemorySettings, memory_settings
 from kairos.memory.tape import TapeChunk, render_tape_chunks
 from kairos.models import ChannelPrecision, CommitmentStatus, DigestFact, Signal, Trace
@@ -158,7 +158,7 @@ async def _extract_chunk(
         DigestParseError: If the structured reply fails validation.
         DigestPromptNotFoundError: If the extraction prompt is missing.
     """
-    prompt = load_memory_prompt("fact_extraction").format(tape=chunk.text)
+    prompt = render_memory_prompt("fact_extraction", tape=chunk.text)
     async with semaphore:
         return await client.complete_structured(prompt, FactExtraction, f"facts_{index}")
 

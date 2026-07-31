@@ -9,6 +9,10 @@ class DigestPromptNotFoundError(MemoryLayerError):
     """Raised when a versioned memory prompt file is missing."""
 
 
+class DigestPromptRenderError(MemoryLayerError):
+    """Raised when a prompt template cannot be filled with the given keys."""
+
+
 class DigestCallError(MemoryLayerError):
     """Raised when a digest LLM call fails at the transport level."""
 

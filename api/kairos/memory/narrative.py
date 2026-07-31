@@ -12,7 +12,7 @@ import uuid
 from pydantic import BaseModel, ConfigDict
 
 from kairos.memory.facts import FactWithContext
-from kairos.memory.llm import DigestLLMClient, load_memory_prompt
+from kairos.memory.llm import DigestLLMClient, render_memory_prompt
 from kairos.models import Narrative, Trait
 
 logger = logging.getLogger(__name__)
@@ -94,13 +94,22 @@ async def derive_narrative(
     """
     if not facts:
         return None
-    prompt = load_memory_prompt("narrative").format(
-        traits=_render_traits(traits), facts=_render_fact_lines(facts)
+    prompt = render_memory_prompt(
+        "narrative", traits=_render_traits(traits), facts=_render_fact_lines(facts)
     )
     draft = await client.complete_structured(prompt, NarrativeDraft, "narrative")
 
     cited_trait_ids = [traits[i].id for i in draft.cited_trait_indices if 0 <= i < len(traits)]
     cited_fact_ids = [facts[i].fact.id for i in draft.cited_fact_indices if 0 <= i < len(facts)]
+    if len(traits) in draft.cited_trait_indices or len(facts) in draft.cited_fact_indices:
+        logger.warning(
+            "narrative citations look 1-based (dropped index == list length); "
+            "traits cited=%s/%s facts cited=%s/%s",
+            len(cited_trait_ids),
+            len(draft.cited_trait_indices),
+            len(cited_fact_ids),
+            len(draft.cited_fact_indices),
+        )
     narrative = Narrative(
         user_id=user_id,
         text=draft.text,

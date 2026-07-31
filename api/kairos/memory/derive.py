@@ -102,7 +102,11 @@ async def run_digest(
         facts = await derive_facts(user_id, traces, signals, llm, cfg)
 
     with _stage(latencies, "traits"):
-        traits = await derive_traits(user_id, facts, llm, cfg)
+        # Names only — prior trait *content* is discarded; tonight re-derives
+        # from facts. Passing the vocabulary stops axis drift across nights.
+        prior_traits = await repo.get_traits(user_id)
+        established = sorted({trait.dimension for trait in prior_traits})
+        traits = await derive_traits(user_id, facts, llm, cfg, established_dimensions=established)
 
     # The user's Mirror edits re-apply onto the fresh derivation before it is
     # persisted, so confirm/contest/annotate survive the wholesale replace.

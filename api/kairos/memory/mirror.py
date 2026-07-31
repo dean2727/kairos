@@ -23,7 +23,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict
 
 from kairos.memory.errors import MemoryLayerError
-from kairos.memory.llm import DigestLLMClient, load_memory_prompt
+from kairos.memory.llm import DigestLLMClient, render_memory_prompt
 from kairos.memory.settings import MemorySettings
 from kairos.models import (
     ChannelPrecision,
@@ -150,8 +150,11 @@ async def parse_annotation(
         DigestParseError: If the reply fails schema validation.
         DigestPromptNotFoundError: If the prompt file is missing.
     """
-    prompt = load_memory_prompt("annotation_parse").format(
-        dimension=trait.dimension, base_tendency=trait.base_tendency, annotation=annotation
+    prompt = render_memory_prompt(
+        "annotation_parse",
+        dimension=trait.dimension,
+        base_tendency=trait.base_tendency,
+        annotation=annotation,
     )
     parsed = await client.complete_structured(prompt, ParsedAnnotation, "annotation_parse")
     return TraitException(context=parsed.context, direction=parsed.direction, user_attested=True)

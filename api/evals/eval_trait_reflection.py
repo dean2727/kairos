@@ -10,7 +10,7 @@ fact list contains them (the failure mode that matters: averaging them away).
 from braintrust import Eval
 
 from evals.common import contains_all, load_dataset
-from kairos.memory.llm import default_digest_client, load_memory_prompt
+from kairos.memory.llm import default_digest_client, render_memory_prompt
 from kairos.memory.traits import TraitReflection
 
 
@@ -27,7 +27,7 @@ async def task(input: str) -> list[dict]:
         kairos.memory.errors.DigestCallError: If the LLM call fails.
         kairos.memory.errors.DigestParseError: If the reply fails validation.
     """
-    prompt = load_memory_prompt("trait_reflection").format(facts=input)
+    prompt = render_memory_prompt("trait_reflection", facts=input, established_dimensions="(none)")
     result = await default_digest_client().complete_structured(
         prompt, TraitReflection, "eval_traits"
     )

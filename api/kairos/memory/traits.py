@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict
 from kairos.decision.readers_local import embed_texts
 from kairos.memory.clustering import leader_clusters
 from kairos.memory.facts import FactWithContext
-from kairos.memory.llm import DigestLLMClient, load_memory_prompt
+from kairos.memory.llm import DigestLLMClient, render_memory_prompt
 from kairos.memory.settings import MemorySettings, memory_settings
 from kairos.models import ChannelPrecision, Trait, TraitException
 
@@ -99,8 +99,32 @@ def _valid_indices(indices: list[int], count: int, dimension: str) -> list[int]:
             seen.add(index)
             valid.append(index)
     if len(valid) < len(indices):
+        # Dropping exactly ``count`` is the fingerprint of a 1-based reply.
+        if count in indices:
+            logger.warning(
+                "trait %r dropped index %d (= fact count); likely 1-based citation drift",
+                dimension,
+                count,
+            )
         logger.warning("trait %r cited invalid fact indices; dropped them", dimension)
     return valid
+
+
+def _render_established(dimensions: list[str]) -> str:
+    """Render prior-night dimension names for the reflection prompt.
+
+    Args:
+        dimensions: Distinct snake_case axis names from the last derivation.
+
+    Returns:
+        A bullet list, or ``"(none)"`` when the user has no prior traits.
+
+    Raises:
+        TypeError: If ``dimensions`` holds non-strings.
+    """
+    if not dimensions:
+        return "(none)"
+    return "\n".join(f"- {name}" for name in dimensions)
 
 
 def _changepoint_weights(
@@ -275,6 +299,8 @@ async def derive_traits(
     facts: list[FactWithContext],
     client: DigestLLMClient,
     settings: MemorySettings | None = None,
+    *,
+    established_dimensions: list[str] | None = None,
 ) -> list[Trait]:
     """Derive the user's conditioned traits from the current fact set.
 
@@ -283,6 +309,9 @@ async def derive_traits(
         facts: The freshly derived facts (with contexts).
         client: LLM client for the reflection call.
         settings: Memory settings; loaded from env when omitted.
+        established_dimensions: Dimension names from the prior night, for
+            reuse-before-coining. Naming vocabulary only — no evidence is
+            carried forward. Empty when this is the first derivation.
 
     Returns:
         The conditioned traits, in proposal order.
@@ -291,13 +320,18 @@ async def derive_traits(
         DigestCallError: If the reflection call fails.
         DigestParseError: If the structured reply fails validation.
         DigestPromptNotFoundError: If the reflection prompt is missing.
+        DigestPromptRenderError: If the prompt cannot be filled.
         OSError: If the embedding model cannot load.
     """
     cfg = settings or memory_settings()
     if not facts:
         return []
 
-    prompt = load_memory_prompt("trait_reflection").format(facts=_render_facts(facts))
+    prompt = render_memory_prompt(
+        "trait_reflection",
+        facts=_render_facts(facts),
+        established_dimensions=_render_established(established_dimensions or []),
+    )
     reflection = await client.complete_structured(prompt, TraitReflection, "traits")
 
     # Re-embed contexts rather than trusting stored vectors' order: the fact

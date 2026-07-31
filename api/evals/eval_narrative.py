@@ -10,7 +10,7 @@ with good manners).
 from braintrust import Eval
 
 from evals.common import load_dataset
-from kairos.memory.llm import default_digest_client, load_memory_prompt
+from kairos.memory.llm import default_digest_client, render_memory_prompt
 from kairos.memory.narrative import NarrativeDraft
 
 
@@ -27,7 +27,7 @@ async def task(input: dict) -> dict:
         kairos.memory.errors.DigestCallError: If the LLM call fails.
         kairos.memory.errors.DigestParseError: If the reply fails validation.
     """
-    prompt = load_memory_prompt("narrative").format(traits=input["traits"], facts=input["facts"])
+    prompt = render_memory_prompt("narrative", traits=input["traits"], facts=input["facts"])
     result = await default_digest_client().complete_structured(
         prompt, NarrativeDraft, "eval_narrative"
     )

@@ -15,7 +15,12 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from kairos.config import OpenRouterSettings, openrouter_settings
-from kairos.memory.errors import DigestCallError, DigestParseError, DigestPromptNotFoundError
+from kairos.memory.errors import (
+    DigestCallError,
+    DigestParseError,
+    DigestPromptNotFoundError,
+    DigestPromptRenderError,
+)
 from kairos.memory.settings import MemorySettings, memory_settings
 
 logger = logging.getLogger(__name__)
@@ -44,6 +49,36 @@ def load_memory_prompt(name: str) -> str:
     except OSError as exc:
         logger.exception("memory prompt file missing or unreadable: %s", path)
         raise DigestPromptNotFoundError(f"prompt not found: {path}") from exc
+
+
+def render_memory_prompt(name: str, **fields: object) -> str:
+    """Load a memory prompt and fill its placeholders.
+
+    Catches the brace footgun (literal ``{...}`` in few-shot examples) and
+    missing keys as a digest error with the prompt name attached, instead of
+    a bare mid-pipeline ``KeyError``.
+
+    Args:
+        name: Prompt file stem (e.g. ``"trait_reflection"``).
+        **fields: Values for the template's ``str.format`` placeholders.
+
+    Returns:
+        The fully rendered prompt text.
+
+    Raises:
+        DigestPromptNotFoundError: If the prompt file is missing.
+        DigestPromptRenderError: If a placeholder is missing or the template
+            contains unescaped braces that ``str.format`` cannot parse
+            (wraps ``KeyError`` / ``IndexError`` / ``ValueError``).
+    """
+    template = load_memory_prompt(name)
+    try:
+        return template.format(**fields)
+    except (KeyError, IndexError, ValueError) as exc:
+        logger.exception("memory prompt %s failed to render with keys %s", name, sorted(fields))
+        raise DigestPromptRenderError(
+            f"prompt {name} failed to render (keys={sorted(fields)}): {exc}"
+        ) from exc
 
 
 class DigestLLMClient(Protocol):
