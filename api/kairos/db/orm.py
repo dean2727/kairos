@@ -176,6 +176,20 @@ class MirrorActionRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class MirrorRefreshRow(Base):
+    """One digest run for one user, however it was triggered."""
+
+    __tablename__ = "mirror_refreshes"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), index=True
+    )
+    status: Mapped[str] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class DetectorReliabilityRow(Base):
     """Audited trust score for a tier-2 behavioral detector."""
 

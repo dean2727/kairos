@@ -10,6 +10,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict
 
@@ -19,6 +20,7 @@ from kairos.memory.mirror import replay_mirror_actions
 from kairos.memory.narrative import derive_narrative
 from kairos.memory.settings import MemorySettings, memory_settings
 from kairos.memory.traits import derive_traits
+from kairos.models import MirrorRefresh, RefreshStatus
 from kairos.repository import Repository
 
 logger = logging.getLogger(__name__)
@@ -144,4 +146,53 @@ async def run_digest(
         result.narrative_version,
         {name: round(value, 1) for name, value in latencies.items()},
     )
+    return result
+
+
+async def run_tracked_digest(
+    user_id: uuid.UUID,
+    repo: Repository,
+    *,
+    client: DigestLLMClient | None = None,
+    settings: MemorySettings | None = None,
+) -> DigestResult:
+    """Run one user's digest with a ``mirror_refreshes`` record around it.
+
+    Every real run — nightly or user-triggered — goes through here, so the
+    Mirror's refresh button always knows when memory last caught up with the
+    tape. ``run_digest`` itself stays record-free for evals and verification.
+
+    Args:
+        user_id: The user to derive for.
+        repo: Repository holding the tape, the memory tables, and the record.
+        client: Digest LLM client override (inject a mock in tests).
+        settings: Memory settings; loaded from env when omitted.
+
+    Returns:
+        Counts and per-stage latencies for the run.
+
+    Raises:
+        kairos.memory.errors.MemoryLayerError: If any derivation stage fails;
+            the record is marked failed first.
+        kairos.repository.RepositoryError: On any read or write failure.
+        kairos.config.ConfigError: If required settings are missing.
+    """
+    refresh = MirrorRefresh(user_id=user_id)
+    await repo.add_mirror_refresh(refresh)
+    try:
+        result = await run_digest(user_id, repo, client=client, settings=settings)
+    except Exception:
+        failed = refresh.model_copy(
+            update={"status": RefreshStatus.FAILED, "finished_at": datetime.now(UTC)}
+        )
+        # Best effort: the derivation error is what should propagate.
+        try:
+            await repo.update_mirror_refresh(failed)
+        except Exception:
+            logger.exception("could not mark refresh %s failed", refresh.id)
+        raise
+    succeeded = refresh.model_copy(
+        update={"status": RefreshStatus.SUCCEEDED, "finished_at": datetime.now(UTC)}
+    )
+    await repo.update_mirror_refresh(succeeded)
     return result

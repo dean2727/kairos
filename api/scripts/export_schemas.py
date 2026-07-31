@@ -19,6 +19,7 @@ from kairos.logging_conf import setup_logging
 from kairos.service.mirror_schemas import (
     AnnotateRequest,
     MirrorFact,
+    MirrorRefreshState,
     MirrorResponse,
     MirrorTrait,
     TapeResponse,
@@ -49,6 +50,7 @@ _MODELS: tuple[type[BaseModel], ...] = (
     MirrorTrait,
     AnnotateRequest,
     TapeResponse,
+    MirrorRefreshState,
     # Google SSO.
     GoogleSignInRequest,
     SignInResponse,

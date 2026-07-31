@@ -32,11 +32,13 @@ from kairos.service.mirror_schemas import (
     MirrorFact,
     MirrorNarrative,
     MirrorPrecision,
+    MirrorRefreshState,
     MirrorResponse,
     MirrorTrait,
     TapeExcerpt,
     TapeResponse,
 )
+from kairos.service.refresh import RefreshInProgressError, RefreshManager
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +141,100 @@ def _repo(request: Request) -> Repository:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="repository unavailable"
         )
     return repo
+
+
+def _refresh_manager(request: Request) -> RefreshManager:
+    """Pull the refresh manager off the app state.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The process-wide refresh manager.
+
+    Raises:
+        HTTPException: 503 if the service started without one.
+    """
+    manager = getattr(request.app.state, "refresh", None)
+    if manager is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="refresh unavailable"
+        )
+    return manager
+
+
+async def _refresh_state(request: Request, user_id: uuid.UUID) -> MirrorRefreshState:
+    """Compute the refresh state the Mirror renders.
+
+    Args:
+        request: The incoming request (carries the managers).
+        user_id: The signed-in user.
+
+    Returns:
+        The current refresh state.
+
+    Raises:
+        HTTPException: 503 if the manager is missing or the read fails.
+    """
+    manager = _refresh_manager(request)
+    in_conversation = request.app.state.sessions.is_user_active(user_id)
+    try:
+        running, available, last_refreshed_at = await manager.state(
+            user_id, in_conversation=in_conversation
+        )
+    except RepositoryError as exc:
+        logger.exception("mirror refresh state read failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    return MirrorRefreshState(
+        running=running, available=available, last_refreshed_at=last_refreshed_at
+    )
+
+
+@router.get("/refresh", response_model=MirrorRefreshState)
+async def read_refresh(request: Request, user: CurrentUser) -> MirrorRefreshState:
+    """Where the signed-in user's refresh stands (button/message/last run).
+
+    Args:
+        request: The incoming request.
+        user: The signed-in user, from the bearer token.
+
+    Returns:
+        The current refresh state.
+
+    Raises:
+        HTTPException: 401 without a valid token, 503 on a read failure.
+    """
+    return await _refresh_state(request, user.id)
+
+
+@router.post("/refresh", response_model=MirrorRefreshState, status_code=status.HTTP_202_ACCEPTED)
+async def start_refresh(request: Request, user: CurrentUser) -> MirrorRefreshState:
+    """Kick off a digest run for the signed-in user.
+
+    Args:
+        request: The incoming request.
+        user: The signed-in user, from the bearer token.
+
+    Returns:
+        The refresh state with the new run in flight.
+
+    Raises:
+        HTTPException: 401 without a valid token, 409 if a run is already in
+            flight, 503 on a read failure.
+    """
+    manager = _refresh_manager(request)
+    try:
+        await manager.start(user.id)
+    except RefreshInProgressError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except RepositoryError as exc:
+        logger.exception("mirror refresh start failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    return await _refresh_state(request, user.id)
 
 
 async def _find_fact(repo: Repository, user_id: uuid.UUID, fact_id: uuid.UUID) -> DigestFact:

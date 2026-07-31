@@ -9,6 +9,7 @@ endpoint hands back.
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, status
@@ -27,6 +28,7 @@ from kairos.service.auth import (
 )
 from kairos.service.daily import DailyClient
 from kairos.service.mirror import router as mirror_router
+from kairos.service.refresh import RefreshManager
 from kairos.service.schemas import (
     AuthUser,
     GoogleSignInRequest,
@@ -104,9 +106,12 @@ def create_app(
         # authenticated route is broken and sign-in cannot work at all.
         auth_settings()
         app.state.digest_client = digest_client or default_digest_client
+        stale_after = timedelta(minutes=settings.refresh_stale_minutes)
         if manager is not None:
             app.state.sessions = manager
             app.state.repo = repo
+            if repo is not None:
+                app.state.refresh = RefreshManager(repo, stale_after=stale_after)
             yield
             await manager.shutdown()
             return
@@ -118,12 +123,15 @@ def create_app(
             repo=owned_repo,
             daily=DailyClient(client=http),
         )
+        owned_refresh = RefreshManager(owned_repo, stale_after=stale_after)
         app.state.sessions = owned
         app.state.repo = owned_repo
+        app.state.refresh = owned_refresh
         logger.info("session service ready")
         try:
             yield
         finally:
+            await owned_refresh.shutdown()
             await owned.shutdown()
             await http.aclose()
             await engine.dispose()

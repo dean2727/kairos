@@ -6,7 +6,7 @@ from facts, narrative from traits — never by editing a prior digest
 readers (standing rule 9).
 """
 
-from kairos.memory.derive import DigestResult, run_digest
+from kairos.memory.derive import DigestResult, run_digest, run_tracked_digest
 from kairos.memory.mirror import (
     apply_annotation,
     apply_confirm,
@@ -26,4 +26,5 @@ __all__ = [
     "parse_annotation",
     "replay_mirror_actions",
     "run_digest",
+    "run_tracked_digest",
 ]

@@ -2,14 +2,16 @@
 
 import logging
 import uuid
+from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from kairos.db.orm import (
     DetectorReliabilityRow,
     DigestFactRow,
     MirrorActionRow,
+    MirrorRefreshRow,
     NarrativeRow,
     SignalRow,
     ThetaRow,
@@ -26,7 +28,9 @@ from kairos.models import (
     FeatureValue,
     MirrorAction,
     MirrorActionKind,
+    MirrorRefresh,
     Narrative,
+    RefreshStatus,
     Signal,
     Trace,
     Trait,
@@ -732,6 +736,112 @@ class PostgresRepository:
         except Exception as exc:
             logger.exception("get_mirror_actions failed")
             raise RepositoryError(f"get_mirror_actions failed: {exc}") from exc
+
+    async def add_mirror_refresh(self, refresh: MirrorRefresh) -> None:
+        """See ``Repository.add_mirror_refresh``.
+
+        Args:
+            refresh: The run to persist.
+
+        Raises:
+            RepositoryError: On connection failure or missing user.
+        """
+        try:
+            async with self._sessions.begin() as session:
+                session.add(
+                    MirrorRefreshRow(
+                        id=refresh.id,
+                        user_id=refresh.user_id,
+                        status=refresh.status.value,
+                        started_at=refresh.started_at,
+                        finished_at=refresh.finished_at,
+                    )
+                )
+        except Exception as exc:
+            logger.exception("add_mirror_refresh failed")
+            raise RepositoryError(f"add_mirror_refresh failed: {exc}") from exc
+
+    async def update_mirror_refresh(self, refresh: MirrorRefresh) -> None:
+        """See ``Repository.update_mirror_refresh``.
+
+        Args:
+            refresh: The run with its final status and ``finished_at``.
+
+        Raises:
+            NotFoundError: If the run does not exist.
+            RepositoryError: On connection failure.
+        """
+        try:
+            async with self._sessions.begin() as session:
+                row = await session.get(MirrorRefreshRow, refresh.id)
+                if row is None:
+                    raise NotFoundError(f"mirror refresh {refresh.id} not found")
+                row.status = refresh.status.value
+                row.finished_at = refresh.finished_at
+        except NotFoundError:
+            raise
+        except Exception as exc:
+            logger.exception("update_mirror_refresh failed")
+            raise RepositoryError(f"update_mirror_refresh failed: {exc}") from exc
+
+    async def get_latest_refresh(
+        self, user_id: uuid.UUID, status: RefreshStatus | None = None
+    ) -> MirrorRefresh | None:
+        """See ``Repository.get_latest_refresh``.
+
+        Args:
+            user_id: The user's id.
+            status: Only consider runs in this state, when given.
+
+        Returns:
+            The latest matching run, or ``None``.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        try:
+            stmt = (
+                select(MirrorRefreshRow)
+                .where(MirrorRefreshRow.user_id == user_id)
+                .order_by(MirrorRefreshRow.started_at.desc())
+                .limit(1)
+            )
+            if status is not None:
+                stmt = stmt.where(MirrorRefreshRow.status == status.value)
+            async with self._sessions() as session:
+                row = (await session.execute(stmt)).scalar_one_or_none()
+                if row is None:
+                    return None
+                return MirrorRefresh(
+                    id=row.id,
+                    user_id=row.user_id,
+                    status=RefreshStatus(row.status),
+                    started_at=row.started_at,
+                    finished_at=row.finished_at,
+                )
+        except Exception as exc:
+            logger.exception("get_latest_refresh failed")
+            raise RepositoryError(f"get_latest_refresh failed: {exc}") from exc
+
+    async def get_latest_trace_time(self, user_id: uuid.UUID) -> datetime | None:
+        """See ``Repository.get_latest_trace_time``.
+
+        Args:
+            user_id: The user's id.
+
+        Returns:
+            The newest trace's ``created_at``, or ``None`` on an empty tape.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        try:
+            stmt = select(func.max(TraceRow.created_at)).where(TraceRow.user_id == user_id)
+            async with self._sessions() as session:
+                return (await session.execute(stmt)).scalar_one_or_none()
+        except Exception as exc:
+            logger.exception("get_latest_trace_time failed")
+            raise RepositoryError(f"get_latest_trace_time failed: {exc}") from exc
 
     async def add_narrative(self, narrative: Narrative) -> None:
         """See ``Repository.add_narrative``.

@@ -23,6 +23,8 @@ class ServiceSettings(BaseSettings):
             per-conversation, so this doubles as the maximum session length.
         token_expiry_minutes: How long a meeting token stays valid.
         allowed_origins: Origins the browser client may call from.
+        refresh_stale_minutes: How long a ``running`` Mirror refresh record is
+            trusted before it is treated as dead (crash recovery).
     """
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
@@ -34,6 +36,7 @@ class ServiceSettings(BaseSettings):
         default_factory=lambda: ["http://localhost:3000"],
         validation_alias="KAIROS_ALLOWED_ORIGINS",
     )
+    refresh_stale_minutes: int = Field(30, validation_alias="KAIROS_REFRESH_STALE_MINUTES")
 
 
 @lru_cache

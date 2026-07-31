@@ -59,11 +59,26 @@ class SessionManager:
         self._settings = settings or agent_settings()
         self._runner = runner or self._run_in_process
         self._tasks: dict[uuid.UUID, asyncio.Task] = {}
+        self._session_users: dict[uuid.UUID, uuid.UUID] = {}
 
     @property
     def active_sessions(self) -> int:
         """How many conversations are currently running."""
         return len(self._tasks)
+
+    def is_user_active(self, user_id: uuid.UUID) -> bool:
+        """Whether the user has a conversation running right now.
+
+        The Mirror's refresh offer waits for the conversation to *end*, so the
+        digest never races the tape it is reading.
+
+        Args:
+            user_id: The user to check.
+
+        Returns:
+            True while any of the user's sessions is running.
+        """
+        return any(active == user_id for active in self._session_users.values())
 
     async def _run_in_process(self, session: AgentSession) -> None:
         """Run one conversation's pipeline in this process.
@@ -87,6 +102,7 @@ class SessionManager:
             Exception: Never; the task's exception is logged, not re-raised.
         """
         self._tasks.pop(session_id, None)
+        self._session_users.pop(session_id, None)
         if task.cancelled():
             logger.info("session %s cancelled", session_id)
             return
@@ -127,6 +143,7 @@ class SessionManager:
         )
         task = asyncio.create_task(self._runner(session), name=f"session-{session_id}")
         self._tasks[session_id] = task
+        self._session_users[session_id] = user_id
         task.add_done_callback(lambda finished: self._watch(session_id, finished))
         logger.info("session %s started for user %s in %s", session_id, user_id, room.name)
 
@@ -150,4 +167,5 @@ class SessionManager:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
+        self._session_users.clear()
         logger.info("all sessions stopped")

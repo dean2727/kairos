@@ -243,6 +243,28 @@ class MirrorAction(BaseModel):
     created_at: datetime = Field(default_factory=_utcnow)
 
 
+class RefreshStatus(StrEnum):
+    """Where one Mirror refresh (a digest run) currently stands."""
+
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class MirrorRefresh(BaseModel):
+    """One digest run for one user, however it was triggered.
+
+    ``started_at`` is the availability cutoff: traces created after it were
+    not part of the run, so their arrival is what re-offers the refresh.
+    """
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    user_id: uuid.UUID
+    status: RefreshStatus = RefreshStatus.RUNNING
+    started_at: datetime = Field(default_factory=_utcnow)
+    finished_at: datetime | None = None
+
+
 class DetectorReliability(BaseModel):
     """Audited trust score for a tier-2 behavioral detector."""
 

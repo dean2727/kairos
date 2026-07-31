@@ -18,7 +18,7 @@ from collections.abc import Sequence
 
 from kairos.db.engine import build_engine, build_session_factory
 from kairos.logging_conf import setup_logging
-from kairos.memory import run_digest
+from kairos.memory import run_tracked_digest
 from kairos.memory.errors import MemoryLayerError
 from kairos.repository import PostgresRepository, RepositoryError
 
@@ -76,7 +76,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
             return 0
         for user_id in user_ids:
             try:
-                result = await run_digest(user_id, repo)
+                result = await run_tracked_digest(user_id, repo)
             except (MemoryLayerError, RepositoryError):
                 # One user's failure must not skip the rest of the night.
                 logger.exception("digest failed for user %s", user_id)

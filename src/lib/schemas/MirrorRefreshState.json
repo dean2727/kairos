@@ -1,0 +1,32 @@
+{
+  "description": "Where the user-controlled refresh stands, as the Mirror renders it.\n\nAttributes:\n    running: A digest is in flight; the page shows the processing note\n        and polls until this clears.\n    available: The tape has grown past the last successful run and no\n        conversation is live \u2014 the refresh button shows only when true.\n    last_refreshed_at: When memory last caught up with the tape, if ever.",
+  "properties": {
+    "running": {
+      "title": "Running",
+      "type": "boolean"
+    },
+    "available": {
+      "title": "Available",
+      "type": "boolean"
+    },
+    "last_refreshed_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Refreshed At"
+    }
+  },
+  "required": [
+    "running",
+    "available"
+  ],
+  "title": "MirrorRefreshState",
+  "type": "object"
+}

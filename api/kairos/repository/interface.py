@@ -6,6 +6,7 @@ nothing more.
 """
 
 import uuid
+from datetime import datetime
 from typing import Protocol
 
 from kairos.models import (
@@ -13,7 +14,9 @@ from kairos.models import (
     DetectorReliability,
     DigestFact,
     MirrorAction,
+    MirrorRefresh,
     Narrative,
+    RefreshStatus,
     Signal,
     Trace,
     Trait,
@@ -307,6 +310,60 @@ class Repository(Protocol):
 
         Returns:
             The user's actions in the order they were made.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        ...
+
+    async def add_mirror_refresh(self, refresh: MirrorRefresh) -> None:
+        """Record the start of one digest run.
+
+        Args:
+            refresh: The run to persist.
+
+        Raises:
+            RepositoryError: On connection failure or missing user.
+        """
+        ...
+
+    async def update_mirror_refresh(self, refresh: MirrorRefresh) -> None:
+        """Record how a digest run ended (status and finish time).
+
+        Args:
+            refresh: The run with its final status and ``finished_at``.
+
+        Raises:
+            NotFoundError: If the run does not exist.
+            RepositoryError: On connection failure.
+        """
+        ...
+
+    async def get_latest_refresh(
+        self, user_id: uuid.UUID, status: RefreshStatus | None = None
+    ) -> MirrorRefresh | None:
+        """Fetch a user's most recently started digest run.
+
+        Args:
+            user_id: The user's id.
+            status: Only consider runs in this state, when given.
+
+        Returns:
+            The latest matching run, or ``None`` if there has never been one.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        ...
+
+    async def get_latest_trace_time(self, user_id: uuid.UUID) -> datetime | None:
+        """When the user's tape last grew (their newest trace's creation time).
+
+        Args:
+            user_id: The user's id.
+
+        Returns:
+            The newest trace's ``created_at``, or ``None`` on an empty tape.
 
         Raises:
             RepositoryError: On connection failure.

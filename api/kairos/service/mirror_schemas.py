@@ -192,3 +192,21 @@ class TapeResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     excerpts: list[TapeExcerpt] = Field(default_factory=list)
+
+
+class MirrorRefreshState(BaseModel):
+    """Where the user-controlled refresh stands, as the Mirror renders it.
+
+    Attributes:
+        running: A digest is in flight; the page shows the processing note
+            and polls until this clears.
+        available: The tape has grown past the last successful run and no
+            conversation is live — the refresh button shows only when true.
+        last_refreshed_at: When memory last caught up with the tape, if ever.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    running: bool
+    available: bool
+    last_refreshed_at: datetime | None = None
