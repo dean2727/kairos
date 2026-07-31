@@ -5,9 +5,11 @@ import Link from "next/link";
 import { DiceBoard } from "@/components/mirror/dice-board";
 import { FactCard } from "@/components/mirror/fact-card";
 import { NarrativePanel } from "@/components/mirror/narrative-panel";
+import { RefreshBanner } from "@/components/mirror/refresh-banner";
 import { TraitCard } from "@/components/mirror/trait-card";
 import { Button } from "@/components/ui/button";
 import { useMirror } from "@/hooks/use-mirror";
+import { useMirrorRefresh } from "@/hooks/use-mirror-refresh";
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
@@ -37,6 +39,7 @@ function Centered({ children }: { children: React.ReactNode }) {
 
 export default function MirrorPage() {
   const mirror = useMirror();
+  const refresh = useMirrorRefresh(mirror.reload);
 
   if (mirror.status === "loading") {
     return (
@@ -68,6 +71,7 @@ export default function MirrorPage() {
   if (empty) {
     return (
       <Shell>
+        <RefreshBanner refresh={refresh} />
         <Centered>
           <p className="max-w-sm text-sm text-neutral-400">
             Nothing derived yet. Have a conversation, then run the digest — the Mirror grows
@@ -83,6 +87,8 @@ export default function MirrorPage() {
 
   return (
     <Shell>
+      <RefreshBanner refresh={refresh} />
+
       {narrative ? <NarrativePanel narrative={narrative} /> : null}
 
       <DiceBoard dice={dice} />

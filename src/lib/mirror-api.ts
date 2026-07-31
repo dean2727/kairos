@@ -3,6 +3,7 @@ import type { MirrorFact } from "@/lib/generated/MirrorFact";
 import type { MirrorTrait } from "@/lib/generated/MirrorTrait";
 import type { AnnotateRequest } from "@/lib/generated/AnnotateRequest";
 import type { TapeResponse } from "@/lib/generated/TapeResponse";
+import type { MirrorRefreshState } from "@/lib/generated/MirrorRefreshState";
 import { ApiError, apiRequest } from "@/lib/http";
 
 export class MirrorRequestError extends ApiError {
@@ -54,4 +55,14 @@ export async function annotateTrait(
 /** The tape excerpts behind one claim. */
 export async function fetchFactTape(token: string | null, factId: string): Promise<TapeResponse> {
   return request<TapeResponse>(`/mirror/facts/${factId}/tape`, token);
+}
+
+/** Where the user-controlled refresh stands (button / processing / last run). */
+export async function fetchRefreshState(token: string | null): Promise<MirrorRefreshState> {
+  return request<MirrorRefreshState>("/mirror/refresh", token);
+}
+
+/** Kick off a digest run for the signed-in user. */
+export async function startRefresh(token: string | null): Promise<MirrorRefreshState> {
+  return request<MirrorRefreshState>("/mirror/refresh", token, { method: "POST" });
 }

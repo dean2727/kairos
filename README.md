@@ -249,6 +249,29 @@ dot = posterior mean, band = ±1 stdev, which narrows only on demonstrated outco
 The page's TypeScript types are generated from the Pydantic schemas
 (`export_schemas.py` → `bun run generate:types`), never hand-maintained.
 
+### Refreshing the Mirror from the UI
+
+The digest is also user-triggered: when you've finished a conversation newer than the
+last successful run, a **Refresh the Mirror** strip appears at the top of the page
+(hidden mid-conversation, while a run is in flight, or when memory is already caught
+up). Clicking it runs the same derivation as the nightly inside the API process, shows
+*"I'm processing your latest chats with Kairos, check back here in a bit for an updated
+view…"*, and the page polls and reloads itself when the run lands. Every run — nightly
+or button — is recorded per user in the `mirror_refreshes` table (migration `0006`),
+which is what the availability logic reads. To try it locally:
+
+```bash
+cd api && uv run alembic upgrade head      # adds mirror_refreshes
+make api                                   # then make web, talk, end the session
+```
+
+Open [localhost:3000/mirror](http://localhost:3000/mirror) — the strip should be
+showing; click it and watch `api/logs/kairos.log` for the
+`mirror refresh started for user ...` and per-stage digest lines. The endpoints are
+`GET /mirror/refresh` (state) and `POST /mirror/refresh` (start; 409 while one is
+running). A run that dies with the process is written off after
+`KAIROS_REFRESH_STALE_MINUTES` (default 30) so the button comes back.
+
 ### Run
 
 Postgres plus two processes. Fill in `DAILY_API_KEY`, `DEEPGRAM_API_KEY`,
