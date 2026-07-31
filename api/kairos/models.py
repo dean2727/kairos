@@ -80,10 +80,24 @@ class FeatureValue(BaseModel):
 
 
 class User(BaseModel):
-    """A Kairos user."""
+    """A Kairos user.
+
+    Attributes:
+        id: Primary key; every per-user table points at this.
+        created_at: When the row was minted.
+        google_sub: Google's stable subject claim, the lookup key for a
+            returning account. ``None`` for rows minted before SSO.
+        email: Google account email, shown in the signed-in UI.
+        display_name: Google profile name, if the account exposes one.
+        picture_url: Google avatar URL, if the account exposes one.
+    """
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4)
     created_at: datetime = Field(default_factory=_utcnow)
+    google_sub: str | None = None
+    email: str | None = None
+    display_name: str | None = None
+    picture_url: str | None = None
 
 
 class ArmPosterior(BaseModel):

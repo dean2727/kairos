@@ -58,6 +58,20 @@ class Repository(Protocol):
         """
         ...
 
+    async def get_user_by_google_sub(self, google_sub: str) -> User | None:
+        """Fetch a user by their Google subject claim.
+
+        Args:
+            google_sub: Google's stable ``sub`` for the account.
+
+        Returns:
+            The user, or ``None`` if no account is linked to that subject.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        ...
+
     async def list_users(self) -> list[User]:
         """Fetch every user (the nightly digest iterates over all of them).
 

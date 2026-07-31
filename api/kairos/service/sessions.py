@@ -14,8 +14,7 @@ from collections.abc import Awaitable, Callable
 from kairos.agent.pipeline import run_session
 from kairos.agent.session import AgentSession
 from kairos.agent.settings import AgentSettings, agent_settings
-from kairos.models import User
-from kairos.repository import Repository, RepositoryError
+from kairos.repository import Repository
 from kairos.service.daily import DailyClient, DailyError
 from kairos.service.schemas import SessionResponse
 
@@ -77,30 +76,6 @@ class SessionManager:
         """
         await run_session(session, self._repo, settings=self._settings)
 
-    async def _ensure_user(self, user_token: uuid.UUID | None) -> uuid.UUID:
-        """Resolve the caller's identity, minting one on a first visit.
-
-        Args:
-            user_token: Token from a previous session, if the caller has one.
-
-        Returns:
-            The user id this conversation belongs to.
-
-        Raises:
-            SessionStartError: If the user row cannot be read or created
-                (wraps ``RepositoryError``).
-        """
-        try:
-            if user_token is not None and await self._repo.get_user(user_token) is not None:
-                return user_token
-            user = User(id=user_token) if user_token is not None else User()
-            await self._repo.add_user(user)
-            logger.info("registered user %s", user.id)
-            return user.id
-        except RepositoryError as exc:
-            logger.exception("could not resolve the caller's identity")
-            raise SessionStartError(f"identity lookup failed: {exc}") from exc
-
     def _watch(self, session_id: uuid.UUID, task: asyncio.Task) -> None:
         """Log how an agent task ended and stop tracking it.
 
@@ -121,20 +96,19 @@ class SessionManager:
         else:
             logger.info("session %s ended", session_id)
 
-    async def start(self, user_token: uuid.UUID | None) -> SessionResponse:
+    async def start(self, user_id: uuid.UUID) -> SessionResponse:
         """Create a conversation and start its agent.
 
         Args:
-            user_token: The caller's identity token, if they have one.
+            user_id: The signed-in user the conversation belongs to.
 
         Returns:
             The joining details for the browser.
 
         Raises:
-            SessionStartError: If the room, tokens, identity, or agent task
-                cannot be set up.
+            SessionStartError: If the room, tokens, or agent task cannot be
+                set up.
         """
-        user_id = await self._ensure_user(user_token)
         session_id = uuid.uuid4()
         try:
             room = await self._daily.create_room()
@@ -158,7 +132,6 @@ class SessionManager:
 
         return SessionResponse(
             session_id=session_id,
-            user_token=user_id,
             room_url=room.url,
             token=user_meeting_token,
             bot_name=self._settings.bot_name,

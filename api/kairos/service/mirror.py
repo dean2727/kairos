@@ -4,6 +4,9 @@ One read endpoint renders everything; three write endpoints are the
 negotiated-allocation half of transactive memory (confirm / contest /
 annotate). Every write is applied to the current digest *and* appended to the
 replay log so it survives the nightly re-derivation.
+
+No endpoint takes a user id: the caller is whoever their bearer token says
+they are, so one account cannot read or edit another's Mirror.
 """
 
 import logging
@@ -21,6 +24,7 @@ from kairos.memory.mirror import (
 from kairos.memory.settings import memory_settings
 from kairos.models import DigestFact, MirrorAction, MirrorActionKind, Trait
 from kairos.repository import Repository, RepositoryError
+from kairos.service.auth import CurrentUser
 from kairos.service.mirror_schemas import (
     AnnotateRequest,
     MirrorDie,
@@ -137,27 +141,6 @@ def _repo(request: Request) -> Repository:
     return repo
 
 
-async def _require_user(repo: Repository, user_id: uuid.UUID) -> None:
-    """404 for an identity this deployment has never seen.
-
-    Args:
-        repo: The repository.
-        user_id: The claimed identity token.
-
-    Raises:
-        HTTPException: 404 if unknown, 503 on a repository failure.
-    """
-    try:
-        user = await repo.get_user(user_id)
-    except RepositoryError as exc:
-        logger.exception("mirror user lookup failed")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from exc
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown user")
-
-
 async def _find_fact(repo: Repository, user_id: uuid.UUID, fact_id: uuid.UUID) -> DigestFact:
     """Fetch one of the user's facts by id.
 
@@ -185,23 +168,23 @@ async def _find_fact(repo: Repository, user_id: uuid.UUID, fact_id: uuid.UUID) -
     return fact
 
 
-@router.get("/{user_id}", response_model=MirrorResponse)
-async def read_mirror(user_id: uuid.UUID, request: Request) -> MirrorResponse:
-    """Render everything the Mirror shows for one user.
+@router.get("", response_model=MirrorResponse)
+async def read_mirror(request: Request, user: CurrentUser) -> MirrorResponse:
+    """Render everything the Mirror shows for the signed-in user.
 
     Args:
-        user_id: The identity token from the browser.
         request: The incoming request (carries the repository).
+        user: The authenticated user.
 
     Returns:
         Facts (most recently attested first), traits (strongest first), the
         latest narrative, and the per-arm posterior dice.
 
     Raises:
-        HTTPException: 404 for an unknown user, 503 on a repository failure.
+        HTTPException: 401 if not signed in, 503 on a repository failure.
     """
     repo = _repo(request)
-    await _require_user(repo, user_id)
+    user_id = user.id
     try:
         facts = await repo.get_digest_facts(user_id)
         traits = await repo.get_traits(user_id)
@@ -246,27 +229,27 @@ async def read_mirror(user_id: uuid.UUID, request: Request) -> MirrorResponse:
     )
 
 
-@router.post("/{user_id}/facts/{fact_id}/confirm", response_model=MirrorFact)
-async def confirm_fact(user_id: uuid.UUID, fact_id: uuid.UUID, request: Request) -> MirrorFact:
+@router.post("/facts/{fact_id}/confirm", response_model=MirrorFact)
+async def confirm_fact(fact_id: uuid.UUID, request: Request, user: CurrentUser) -> MirrorFact:
     """Confirm a fact — the user-confirmed channel, with the behavioral cap.
 
     On a tape-checkable claim the tape contradicts, this surfaces a tension
     instead of raising precision.
 
     Args:
-        user_id: The identity token from the browser.
         fact_id: The fact being confirmed.
         request: The incoming request (carries the repository).
+        user: The authenticated user.
 
     Returns:
         The updated fact.
 
     Raises:
-        HTTPException: 404 for an unknown user/fact, 503 on a repository
-            failure.
+        HTTPException: 401 if not signed in, 404 for an unknown fact, 503 on a
+            repository failure.
     """
     repo = _repo(request)
-    await _require_user(repo, user_id)
+    user_id = user.id
     fact = await _find_fact(repo, user_id, fact_id)
     updated = apply_confirm(fact, memory_settings())
     try:
@@ -287,27 +270,27 @@ async def confirm_fact(user_id: uuid.UUID, fact_id: uuid.UUID, request: Request)
     return _fact_out(updated)
 
 
-@router.post("/{user_id}/facts/{fact_id}/contest", response_model=MirrorFact)
-async def contest_fact(user_id: uuid.UUID, fact_id: uuid.UUID, request: Request) -> MirrorFact:
+@router.post("/facts/{fact_id}/contest", response_model=MirrorFact)
+async def contest_fact(fact_id: uuid.UUID, request: Request, user: CurrentUser) -> MirrorFact:
     """Contest a fact — precision re-widens, the fact is marked disputed.
 
     The verbatim tape is never deleted; the claim just stops informing the
     readers at full weight.
 
     Args:
-        user_id: The identity token from the browser.
         fact_id: The fact being contested.
         request: The incoming request (carries the repository).
+        user: The authenticated user.
 
     Returns:
         The updated fact.
 
     Raises:
-        HTTPException: 404 for an unknown user/fact, 503 on a repository
-            failure.
+        HTTPException: 401 if not signed in, 404 for an unknown fact, 503 on a
+            repository failure.
     """
     repo = _repo(request)
-    await _require_user(repo, user_id)
+    user_id = user.id
     fact = await _find_fact(repo, user_id, fact_id)
     updated = apply_contest(fact, memory_settings())
     try:
@@ -328,9 +311,12 @@ async def contest_fact(user_id: uuid.UUID, fact_id: uuid.UUID, request: Request)
     return _fact_out(updated)
 
 
-@router.post("/{user_id}/traits/{trait_id}/annotate", response_model=MirrorTrait)
+@router.post("/traits/{trait_id}/annotate", response_model=MirrorTrait)
 async def annotate_trait(
-    user_id: uuid.UUID, trait_id: uuid.UUID, body: AnnotateRequest, request: Request
+    trait_id: uuid.UUID,
+    body: AnnotateRequest,
+    request: Request,
+    user: CurrentUser,
 ) -> MirrorTrait:
     """Annotate a trait — parsed into an if-then, injected as a hypothesis.
 
@@ -339,20 +325,20 @@ async def annotate_trait(
     (surfacing).
 
     Args:
-        user_id: The identity token from the browser.
         trait_id: The trait being annotated.
         body: The annotation text.
         request: The incoming request (carries repository and LLM client).
+        user: The authenticated user.
 
     Returns:
         The updated trait.
 
     Raises:
-        HTTPException: 404 for an unknown user/trait, 502 if the annotation
-            cannot be parsed, 503 on a repository failure.
+        HTTPException: 401 if not signed in, 404 for an unknown trait, 502 if
+            the annotation cannot be parsed, 503 on a repository failure.
     """
     repo = _repo(request)
-    await _require_user(repo, user_id)
+    user_id = user.id
     try:
         traits = await repo.get_traits(user_id)
     except RepositoryError as exc:
@@ -390,24 +376,24 @@ async def annotate_trait(
     return _trait_out(updated)
 
 
-@router.get("/{user_id}/facts/{fact_id}/tape", response_model=TapeResponse)
-async def fact_tape(user_id: uuid.UUID, fact_id: uuid.UUID, request: Request) -> TapeResponse:
+@router.get("/facts/{fact_id}/tape", response_model=TapeResponse)
+async def fact_tape(fact_id: uuid.UUID, request: Request, user: CurrentUser) -> TapeResponse:
     """Show the tape excerpts behind one claim.
 
     Args:
-        user_id: The identity token from the browser.
         fact_id: The fact whose supporting turns to show.
         request: The incoming request (carries the repository).
+        user: The authenticated user.
 
     Returns:
         The supporting turns, oldest first.
 
     Raises:
-        HTTPException: 404 for an unknown user/fact, 503 on a repository
-            failure.
+        HTTPException: 401 if not signed in, 404 for an unknown fact, 503 on a
+            repository failure.
     """
     repo = _repo(request)
-    await _require_user(repo, user_id)
+    user_id = user.id
     fact = await _find_fact(repo, user_id, fact_id)
     try:
         traces = await repo.get_traces_by_ids(fact.supporting_trace_ids)

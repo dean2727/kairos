@@ -1,0 +1,14 @@
+{
+  "description": "Trade a Google ID token for a Kairos session.\n\nAttributes:\n    credential: The ID token Google Identity Services handed the browser.",
+  "properties": {
+    "credential": {
+      "title": "Credential",
+      "type": "string"
+    }
+  },
+  "required": [
+    "credential"
+  ],
+  "title": "GoogleSignInRequest",
+  "type": "object"
+}

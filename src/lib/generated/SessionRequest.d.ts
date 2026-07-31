@@ -5,17 +5,10 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type UserToken = string | null;
-
 /**
  * Ask for a room to talk in.
  *
- * Attributes:
- *     user_token: The caller's identity token from a previous session. Absent
- *         means a first-time caller and a new identity is minted. This is a
- *         bearer token, not an account: MVP has no auth build-out, and the
- *         long relationship is keyed to whoever holds this token.
+ * Carries no identity: the caller is whoever their bearer token says they
+ * are, so a session can never be opened against someone else's account.
  */
-export interface SessionRequest {
-  user_token?: UserToken;
-}
+export interface SessionRequest {}

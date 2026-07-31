@@ -23,7 +23,14 @@ from kairos.service.mirror_schemas import (
     MirrorTrait,
     TapeResponse,
 )
-from kairos.service.schemas import HealthResponse, SessionRequest, SessionResponse
+from kairos.service.schemas import (
+    AuthUser,
+    GoogleSignInRequest,
+    HealthResponse,
+    SessionRequest,
+    SessionResponse,
+    SignInResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +49,10 @@ _MODELS: tuple[type[BaseModel], ...] = (
     MirrorTrait,
     AnnotateRequest,
     TapeResponse,
+    # Google SSO.
+    GoogleSignInRequest,
+    SignInResponse,
+    AuthUser,
 )
 
 

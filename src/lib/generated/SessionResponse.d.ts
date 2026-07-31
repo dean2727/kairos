@@ -6,18 +6,16 @@
  */
 
 export type SessionId = string;
-export type UserToken = string;
 export type RoomUrl = string;
 export type Token = string;
 export type BotName = string;
 export type ExpiresAt = number;
 
 /**
- * Everything the browser needs to join and be recognized next time.
+ * Everything the browser needs to join the conversation.
  *
  * Attributes:
  *     session_id: Conversation id; every trace row from this call carries it.
- *     user_token: Identity token to store and send back next time.
  *     room_url: Daily room to join.
  *     token: Meeting token for the caller's own participant.
  *     bot_name: Display name the agent joins under.
@@ -25,7 +23,6 @@ export type ExpiresAt = number;
  */
 export interface SessionResponse {
   session_id: SessionId;
-  user_token: UserToken;
   room_url: RoomUrl;
   token: Token;
   bot_name: BotName;

@@ -1,0 +1,51 @@
+{
+  "description": "The signed-in account, as the UI renders it.\n\nAttributes:\n    id: The Kairos user id.\n    email: Google account email.\n    display_name: Google profile name, when the account exposes one.\n    picture_url: Google avatar URL, when the account exposes one.",
+  "properties": {
+    "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+    },
+    "email": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Email"
+    },
+    "display_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Display Name"
+    },
+    "picture_url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Picture Url"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "title": "AuthUser",
+  "type": "object"
+}

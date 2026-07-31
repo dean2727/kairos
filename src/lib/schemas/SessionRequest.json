@@ -1,20 +1,6 @@
 {
-  "description": "Ask for a room to talk in.\n\nAttributes:\n    user_token: The caller's identity token from a previous session. Absent\n        means a first-time caller and a new identity is minted. This is a\n        bearer token, not an account: MVP has no auth build-out, and the\n        long relationship is keyed to whoever holds this token.",
-  "properties": {
-    "user_token": {
-      "anyOf": [
-        {
-          "format": "uuid",
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "User Token"
-    }
-  },
+  "description": "Ask for a room to talk in.\n\nCarries no identity: the caller is whoever their bearer token says they\nare, so a session can never be opened against someone else's account.",
+  "properties": {},
   "title": "SessionRequest",
   "type": "object"
 }

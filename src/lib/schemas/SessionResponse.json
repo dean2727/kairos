@@ -1,14 +1,9 @@
 {
-  "description": "Everything the browser needs to join and be recognized next time.\n\nAttributes:\n    session_id: Conversation id; every trace row from this call carries it.\n    user_token: Identity token to store and send back next time.\n    room_url: Daily room to join.\n    token: Meeting token for the caller's own participant.\n    bot_name: Display name the agent joins under.\n    expires_at: Unix timestamp after which the room stops accepting joins.",
+  "description": "Everything the browser needs to join the conversation.\n\nAttributes:\n    session_id: Conversation id; every trace row from this call carries it.\n    room_url: Daily room to join.\n    token: Meeting token for the caller's own participant.\n    bot_name: Display name the agent joins under.\n    expires_at: Unix timestamp after which the room stops accepting joins.",
   "properties": {
     "session_id": {
       "format": "uuid",
       "title": "Session Id",
-      "type": "string"
-    },
-    "user_token": {
-      "format": "uuid",
-      "title": "User Token",
       "type": "string"
     },
     "room_url": {
@@ -30,7 +25,6 @@
   },
   "required": [
     "session_id",
-    "user_token",
     "room_url",
     "token",
     "bot_name",

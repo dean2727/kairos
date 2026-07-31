@@ -66,9 +66,7 @@ def build_engine(url: str | None = None) -> AsyncEngine:
     try:
         raw = url or database_settings().database_url
         async_url, connect_args = asyncpg_url_and_connect_args(raw)
-        return create_async_engine(
-            async_url, pool_pre_ping=True, connect_args=connect_args
-        )
+        return create_async_engine(async_url, pool_pre_ping=True, connect_args=connect_args)
     except Exception as exc:
         logger.exception("failed to build database engine")
         raise DatabaseError(f"could not build engine: {exc}") from exc

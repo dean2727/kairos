@@ -38,6 +38,28 @@ from kairos.repository.interface import NotFoundError, RepositoryError
 logger = logging.getLogger(__name__)
 
 
+def _user_out(row: UserRow) -> User:
+    """Convert a stored user row to the domain model.
+
+    Args:
+        row: The stored row.
+
+    Returns:
+        The domain user.
+
+    Raises:
+        pydantic.ValidationError: If the row violates the model's schema.
+    """
+    return User(
+        id=row.id,
+        created_at=row.created_at,
+        google_sub=row.google_sub,
+        email=row.email,
+        display_name=row.display_name,
+        picture_url=row.picture_url,
+    )
+
+
 def _features_to_json(features: dict[str, FeatureValue]) -> dict:
     """Serialize a feature map to JSONB-compatible dicts.
 
@@ -93,7 +115,16 @@ class PostgresRepository:
         """
         try:
             async with self._sessions.begin() as session:
-                session.add(UserRow(id=user.id, created_at=user.created_at))
+                session.add(
+                    UserRow(
+                        id=user.id,
+                        created_at=user.created_at,
+                        google_sub=user.google_sub,
+                        email=user.email,
+                        display_name=user.display_name,
+                        picture_url=user.picture_url,
+                    )
+                )
         except Exception as exc:
             logger.exception("add_user failed")
             raise RepositoryError(f"add_user failed: {exc}") from exc
@@ -113,10 +144,32 @@ class PostgresRepository:
         try:
             async with self._sessions() as session:
                 row = await session.get(UserRow, user_id)
-                return None if row is None else User(id=row.id, created_at=row.created_at)
+                return None if row is None else _user_out(row)
         except Exception as exc:
             logger.exception("get_user failed")
             raise RepositoryError(f"get_user failed: {exc}") from exc
+
+    async def get_user_by_google_sub(self, google_sub: str) -> User | None:
+        """See ``Repository.get_user_by_google_sub``.
+
+        Args:
+            google_sub: Google's stable ``sub`` for the account.
+
+        Returns:
+            The user, or ``None`` if no account is linked to that subject.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        try:
+            async with self._sessions() as session:
+                row = (
+                    await session.execute(select(UserRow).where(UserRow.google_sub == google_sub))
+                ).scalar_one_or_none()
+                return None if row is None else _user_out(row)
+        except Exception as exc:
+            logger.exception("get_user_by_google_sub failed")
+            raise RepositoryError(f"get_user_by_google_sub failed: {exc}") from exc
 
     async def list_users(self) -> list[User]:
         """See ``Repository.list_users``.
@@ -132,7 +185,7 @@ class PostgresRepository:
                 rows = (
                     await session.execute(select(UserRow).order_by(UserRow.created_at.asc()))
                 ).scalars()
-                return [User(id=row.id, created_at=row.created_at) for row in rows]
+                return [_user_out(row) for row in rows]
         except Exception as exc:
             logger.exception("list_users failed")
             raise RepositoryError(f"list_users failed: {exc}") from exc

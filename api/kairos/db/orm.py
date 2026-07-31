@@ -29,12 +29,18 @@ class Base(DeclarativeBase):
 
 
 class UserRow(Base):
-    """A Kairos user."""
+    """A Kairos user, identified by their Google account once signed in."""
 
     __tablename__ = "users"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Nullable: rows minted before SSO have no subject. Uniqueness is enforced
+    # by a partial index (see migration 0005), not a column constraint.
+    google_sub: Mapped[str | None] = mapped_column(Text, nullable=True)
+    email: Mapped[str | None] = mapped_column(Text, nullable=True)
+    display_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    picture_url: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ThetaRow(Base):

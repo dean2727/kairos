@@ -11,20 +11,49 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from kairos.db.engine import build_engine, build_session_factory
 from kairos.logging_conf import setup_logging
 from kairos.memory.llm import DigestLLMClient, default_digest_client
-from kairos.repository import PostgresRepository, Repository
+from kairos.models import User
+from kairos.repository import PostgresRepository, Repository, RepositoryError
+from kairos.service.auth import CurrentUser, InvalidGoogleTokenError, sign_in_with_google
 from kairos.service.daily import DailyClient
 from kairos.service.mirror import router as mirror_router
-from kairos.service.schemas import HealthResponse, SessionRequest, SessionResponse
+from kairos.service.schemas import (
+    AuthUser,
+    GoogleSignInRequest,
+    HealthResponse,
+    SessionRequest,
+    SessionResponse,
+    SignInResponse,
+)
 from kairos.service.sessions import SessionManager, SessionStartError
 from kairos.service.settings import service_settings
 
 logger = logging.getLogger(__name__)
+
+
+def _auth_user(user: User) -> AuthUser:
+    """Render a domain user as the account payload the UI reads.
+
+    Args:
+        user: The authenticated user.
+
+    Returns:
+        The response-shaped account.
+
+    Raises:
+        pydantic.ValidationError: If the domain object is malformed.
+    """
+    return AuthUser(
+        id=user.id,
+        email=user.email,
+        display_name=user.display_name,
+        picture_url=user.picture_url,
+    )
 
 
 def create_app(
@@ -98,25 +127,75 @@ def create_app(
         allow_origins=settings.allowed_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST"],
-        allow_headers=["content-type"],
+        allow_headers=["content-type", "authorization"],
     )
 
-    @app.post("/sessions", response_model=SessionResponse, status_code=status.HTTP_201_CREATED)
-    async def create_session(request: SessionRequest) -> SessionResponse:
-        """Start a conversation and return the room to join.
+    @app.post("/auth/google", response_model=SignInResponse)
+    async def google_sign_in(body: GoogleSignInRequest, request: Request) -> SignInResponse:
+        """Trade a Google ID token for a Kairos session token.
 
         Args:
-            request: The caller's identity token, if they have one.
+            body: The credential Google Identity Services gave the browser.
+            request: The incoming request (carries the repository).
 
         Returns:
-            Room URL, meeting token, session id, and the identity token to
-            keep for next time.
+            The bearer token, its expiry, and the account it speaks for.
 
         Raises:
-            HTTPException: 503 if the room or agent could not be started.
+            HTTPException: 401 if Google rejects the credential, 503 if the
+                user row cannot be read or created.
+        """
+        repo: Repository | None = getattr(request.app.state, "repo", None)
+        if repo is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="repository unavailable"
+            )
+        try:
+            user, token, expires_at = await sign_in_with_google(repo, body.credential)
+        except InvalidGoogleTokenError as exc:
+            logger.exception("google sign-in rejected")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="google sign-in failed"
+            ) from exc
+        except RepositoryError as exc:
+            logger.exception("google sign-in could not resolve the user row")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+            ) from exc
+        return SignInResponse(access_token=token, expires_at=expires_at, user=_auth_user(user))
+
+    @app.get("/auth/me", response_model=AuthUser)
+    async def read_me(user: CurrentUser) -> AuthUser:
+        """Report who the bearer token speaks for.
+
+        Args:
+            user: The authenticated user.
+
+        Returns:
+            The signed-in account.
+
+        Raises:
+            HTTPException: 401 if the token is missing or invalid.
+        """
+        return _auth_user(user)
+
+    @app.post("/sessions", response_model=SessionResponse, status_code=status.HTTP_201_CREATED)
+    async def create_session(request: SessionRequest, user: CurrentUser) -> SessionResponse:
+        """Start a conversation for the signed-in user and return the room.
+
+        Args:
+            request: The (empty) request body; identity comes from the token.
+            user: The authenticated user.
+
+        Returns:
+            Room URL, meeting token, and session id.
+
+        Raises:
+            HTTPException: 401 if not signed in, 503 if the room or agent could
+                not be started.
         """
         try:
-            return await app.state.sessions.start(request.user_token)
+            return await app.state.sessions.start(user.id)
         except SessionStartError as exc:
             logger.exception("session start failed")
             raise HTTPException(
