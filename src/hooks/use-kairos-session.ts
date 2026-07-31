@@ -25,6 +25,7 @@ const AGENT_STATES: ReadonlySet<string> = new Set<TurnState>([
   "idle",
   "listening",
   "deciding",
+  "responding",
   "speaking",
 ]);
 

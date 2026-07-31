@@ -20,12 +20,15 @@ class TurnState(StrEnum):
 
     The frontend's turn machine mirrors these states; ``deciding`` is its own
     state because the decision layer runs between speech end and first audio,
-    and hiding that would misrepresent what the system is doing.
+    and hiding that would misrepresent what the system is doing. ``responding``
+    covers the stretch after the decision settles but before the first audio
+    arrives, so a slow answer never reads as the agent having gone idle.
     """
 
     IDLE = "idle"
     LISTENING = "listening"
     DECIDING = "deciding"
+    RESPONDING = "responding"
     SPEAKING = "speaking"
 
 

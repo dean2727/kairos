@@ -7,8 +7,9 @@ import { cn } from "@/lib/utils";
 
 /**
  * Per-phase motion. Idle breathes slowly, listening opens up, deciding tightens
- * into a fast flicker, speaking swells. The orb is the only status display that
- * can be read without looking away from nothing in particular.
+ * into a fast flicker, responding rolls as the answer forms, speaking swells.
+ * The orb is the only status display that can be read without looking away
+ * from nothing in particular.
  */
 const ORB_MOTION: Record<Phase, { scale: number[]; opacity: number[]; duration: number }> = {
   offline: { scale: [1], opacity: [0.25], duration: 0 },
@@ -16,6 +17,7 @@ const ORB_MOTION: Record<Phase, { scale: number[]; opacity: number[]; duration: 
   idle: { scale: [1, 1.04, 1], opacity: [0.55, 0.75, 0.55], duration: 4.5 },
   listening: { scale: [1.06, 1.14, 1.06], opacity: [0.85, 1, 0.85], duration: 1.8 },
   deciding: { scale: [1.02, 1.05, 1.02], opacity: [0.7, 0.95, 0.7], duration: 0.55 },
+  responding: { scale: [1.03, 1.09, 1.03], opacity: [0.75, 0.95, 0.75], duration: 0.85 },
   speaking: { scale: [1.05, 1.18, 1.05], opacity: [0.9, 1, 0.9], duration: 1.1 },
   error: { scale: [1], opacity: [0.3], duration: 0 },
 };
@@ -26,6 +28,7 @@ const ORB_TINT: Record<Phase, string> = {
   idle: "from-sky-500 to-indigo-800",
   listening: "from-emerald-400 to-teal-700",
   deciding: "from-amber-400 to-orange-700",
+  responding: "from-fuchsia-400 to-purple-700",
   speaking: "from-violet-400 to-indigo-700",
   error: "from-rose-500 to-rose-900",
 };

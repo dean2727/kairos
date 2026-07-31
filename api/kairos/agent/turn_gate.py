@@ -13,12 +13,14 @@ is a real-time measurement of what the current move cost the user.
 import asyncio
 import logging
 import time
+from dataclasses import dataclass
 from typing import Protocol
 
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
     Frame,
+    SystemFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
     VADUserStartedSpeakingFrame,
@@ -34,6 +36,18 @@ from kairos.agent.settings import AgentSettings, agent_settings
 logger = logging.getLogger(__name__)
 
 _MS_PER_S = 1000.0
+
+
+@dataclass
+class TurnSettledFrame(SystemFrame):
+    """Pushed upstream by the decision layer when a closed turn settles.
+
+    ``has_content`` says whether the turn produced something to answer: true
+    means a response is on its way (the client should see "responding"), false
+    means nothing was transcribed (the client can return to idle right away).
+    """
+
+    has_content: bool
 
 
 class TurnEvents(Protocol):
@@ -112,7 +126,7 @@ class TurnGate(FrameProcessor):
         self._bot_speaking = False
         self._bot_started_at: float | None = None
         self._interrupted = False
-        self._silence_watch: asyncio.Task | None = None
+        self._idle_watch: asyncio.Task | None = None
 
     @property
     def mic_open(self) -> bool:
@@ -124,28 +138,46 @@ class TurnGate(FrameProcessor):
         """Whether the bot is currently producing audio."""
         return self._bot_speaking
 
-    async def _watch_for_silence(self) -> None:
-        """Return the client to idle if a closed turn produces no answer.
+    async def _return_to_idle_after(self, timeout_ms: float, reason: str) -> None:
+        """Return the client to idle if nothing resolves the turn in time.
 
-        A press that transcribes to nothing never reaches the LLM, so nothing
-        downstream would ever move the client off "deciding". A late answer
-        still overrides this, because bot speech re-notifies on arrival.
+        A late answer still overrides this, because bot speech re-notifies on
+        arrival.
+
+        Args:
+            timeout_ms: How long to wait before giving the turn up.
+            reason: What went unanswered, for the log line.
 
         Raises:
-            asyncio.CancelledError: When the turn does produce an answer.
+            asyncio.CancelledError: When something does resolve the turn.
         """
-        await asyncio.sleep(self._settings.silent_turn_timeout_ms / _MS_PER_S)
-        logger.info("turn closed with nothing to answer; returning the client to idle")
+        await asyncio.sleep(timeout_ms / _MS_PER_S)
+        logger.info("%s; returning the client to idle", reason)
         await self._notifier.notify_state(TurnState.IDLE)
 
-    async def _stop_watching_for_silence(self) -> None:
-        """Cancel the pending silent-turn watchdog, if there is one.
+    async def _arm_idle_watchdog(self, timeout_ms: float, reason: str) -> None:
+        """Replace the idle watchdog with a fresh deadline.
+
+        Args:
+            timeout_ms: How long the new watchdog waits.
+            reason: What went unanswered, for the log line.
 
         Raises:
             asyncio.CancelledError: If the pipeline is shutting down.
         """
-        watch = self._silence_watch
-        self._silence_watch = None
+        await self._stop_idle_watchdog()
+        self._idle_watch = self.create_task(
+            self._return_to_idle_after(timeout_ms, reason), "idle_watchdog"
+        )
+
+    async def _stop_idle_watchdog(self) -> None:
+        """Cancel the pending idle watchdog, if there is one.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        watch = self._idle_watch
+        self._idle_watch = None
         if watch is not None:
             await self.cancel_task(watch)
 
@@ -159,7 +191,7 @@ class TurnGate(FrameProcessor):
         if self._mic_open:
             logger.debug("push-to-talk press ignored: mic already open")
             return
-        await self._stop_watching_for_silence()
+        await self._stop_idle_watchdog()
         if self._bot_speaking:
             elapsed_ms = (
                 None
@@ -192,7 +224,41 @@ class TurnGate(FrameProcessor):
         await self.push_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self.push_frame(UserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self._notifier.notify_state(TurnState.DECIDING)
-        self._silence_watch = self.create_task(self._watch_for_silence(), "silent_turn_watchdog")
+        # Safety net in case the turn never settles; a settled turn replaces it.
+        await self._arm_idle_watchdog(
+            self._settings.silent_turn_timeout_ms, "turn closed but never settled"
+        )
+
+    async def _on_turn_settled(self, frame: TurnSettledFrame) -> None:
+        """Move the client past "deciding" once the decision layer settles.
+
+        A settled turn with content means an answer is being generated, so the
+        client is shown "responding" instead of timing out back to idle; a
+        settled turn with nothing transcribed goes straight to idle rather than
+        waiting out the watchdog. Ignored while the mic is open (the settle
+        belongs to a previous turn) or the bot is already speaking.
+
+        Args:
+            frame: The settle notification from the decision layer.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        await self._stop_idle_watchdog()
+        if self._mic_open or self._bot_speaking:
+            return
+        if frame.has_content:
+            await self._notifier.notify_state(TurnState.RESPONDING)
+            # The budget plus the cold-start allowance is the longest a first
+            # audio may legitimately take; past that the answer is presumed lost.
+            await self._arm_idle_watchdog(
+                self._settings.first_audio_budget_ms
+                + self._settings.first_audio_cold_start_extra_ms,
+                "an answer was settled but never became audio",
+            )
+        else:
+            logger.info("turn closed with nothing to answer; returning the client to idle")
+            await self._notifier.notify_state(TurnState.IDLE)
 
     async def cleanup(self) -> None:
         """Release the watchdog before the processor goes away.
@@ -200,7 +266,7 @@ class TurnGate(FrameProcessor):
         Raises:
             asyncio.CancelledError: If teardown is itself cancelled.
         """
-        await self._stop_watching_for_silence()
+        await self._stop_idle_watchdog()
         await super().cleanup()
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
@@ -219,8 +285,12 @@ class TurnGate(FrameProcessor):
         """
         await super().process_frame(frame, direction)
 
+        if isinstance(frame, TurnSettledFrame):
+            await self._on_turn_settled(frame)
+            return
+
         if isinstance(frame, BotStartedSpeakingFrame) and not self._bot_speaking:
-            await self._stop_watching_for_silence()
+            await self._stop_idle_watchdog()
             self._bot_speaking = True
             self._bot_started_at = time.monotonic()
             await self._events.on_first_audio(self._timing.record_first_audio_latency())

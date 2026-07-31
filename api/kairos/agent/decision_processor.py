@@ -35,6 +35,7 @@ from kairos.agent.prosody import SessionTimingTracker
 from kairos.agent.settings import AgentSettings, agent_settings
 from kairos.agent.signals import TurnRecorder
 from kairos.agent.text_similarity import normalize_words, word_similarity
+from kairos.agent.turn_gate import TurnSettledFrame
 from kairos.decision.orchestrator import Decision, DecisionRequest, RelationshipState, decide
 from kairos.decision.readers_llm import ReaderLLMClient
 from kairos.decision.readers_types import ReaderInput
@@ -492,6 +493,9 @@ class DecisionProcessor(FrameProcessor):
     async def _settle_turn(self) -> None:
         """Decide the closed utterance once, and record it.
 
+        Settling is reported upstream either way, so the turn gate can tell
+        the client whether an answer is coming or the turn was empty.
+
         Raises:
             asyncio.CancelledError: If the pipeline is shutting down.
         """
@@ -500,6 +504,7 @@ class DecisionProcessor(FrameProcessor):
         if not transcript:
             await self._cancel_speculation()
             logger.debug("closed turn had no transcript; nothing to decide")
+            await self.push_frame(TurnSettledFrame(has_content=False), FrameDirection.UPSTREAM)
             return
 
         is_rephrase = self._is_rephrase(transcript)
@@ -526,6 +531,9 @@ class DecisionProcessor(FrameProcessor):
         self._turn_index += 1
         self._rephrase_count += int(is_rephrase)
         self._previous_transcript = transcript
+        # Even a failed decision proceeds to the LLM on the previous prompt,
+        # so an answer is coming either way.
+        await self.push_frame(TurnSettledFrame(has_content=True), FrameDirection.UPSTREAM)
 
     async def _record(self, decision: Decision, transcript: str, is_rephrase: bool) -> None:
         """Write the turn's trace row and any signal it already carries.

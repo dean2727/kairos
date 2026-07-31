@@ -11,9 +11,11 @@ export type Type = "kairos.state";
  *
  * The frontend's turn machine mirrors these states; ``deciding`` is its own
  * state because the decision layer runs between speech end and first audio,
- * and hiding that would misrepresent what the system is doing.
+ * and hiding that would misrepresent what the system is doing. ``responding``
+ * covers the stretch after the decision settles but before the first audio
+ * arrives, so a slow answer never reads as the agent having gone idle.
  */
-export type TurnState = "idle" | "listening" | "deciding" | "speaking";
+export type TurnState = "idle" | "listening" | "deciding" | "responding" | "speaking";
 
 /**
  * Agent to client: the turn state changed.

@@ -52,8 +52,10 @@ class AgentSettings(BaseSettings):
             (provider connections, reader warmup) that say nothing about the
             steady state.
         silent_turn_timeout_ms: How long after speech end the client is shown
-            "deciding" before the turn is treated as having produced nothing to
-            answer. Generous by design: a late answer corrects the state itself.
+            "deciding" before an unsettled turn is given up and the client is
+            returned to idle. A settled turn replaces this deadline: empty
+            turns go idle immediately, answered turns show "responding" until
+            first audio.
         idle_timeout_s: Seconds of silence after which the session ends itself.
         greeting: Line spoken on join. Empty by default: an opening line is a
             performance, and the agent has nothing to say before it is spoken

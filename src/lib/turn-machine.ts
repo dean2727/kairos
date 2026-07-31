@@ -3,10 +3,10 @@ import type { TurnState } from "@/lib/generated/AgentStateMessage";
 /**
  * Where the conversation is from the browser's point of view.
  *
- * The four conversational phases mirror the agent's own states; the other three
- * are about the connection. "deciding" is shown rather than hidden because that
- * gap is the decision layer working, and pretending it is silence would
- * misrepresent what the system does.
+ * The five conversational phases mirror the agent's own states; the other three
+ * are about the connection. "deciding" and "responding" are shown rather than
+ * hidden because that gap is the decision layer and the answer being generated,
+ * and pretending it is silence would misrepresent what the system does.
  */
 export type Phase =
   | "offline"
@@ -14,6 +14,7 @@ export type Phase =
   | "idle"
   | "listening"
   | "deciding"
+  | "responding"
   | "speaking"
   | "error";
 
@@ -35,7 +36,12 @@ export interface TurnMachineState {
 export const initialTurnState: TurnMachineState = { phase: "offline", message: null };
 
 /** Phases in which pressing the talk toggle means something. */
-const TALKABLE: ReadonlySet<Phase> = new Set<Phase>(["idle", "deciding", "speaking"]);
+const TALKABLE: ReadonlySet<Phase> = new Set<Phase>([
+  "idle",
+  "deciding",
+  "responding",
+  "speaking",
+]);
 
 /** Whether the person can start a turn right now (speaking over Kairos included). */
 export function canTalk(state: TurnMachineState): boolean {
@@ -91,6 +97,7 @@ const PHASE_LABELS: Record<Phase, string> = {
   idle: "Listening for you to start",
   listening: "Hearing you out",
   deciding: "Choosing how to answer",
+  responding: "Putting it into words",
   speaking: "Speaking",
   error: "Something went wrong",
 };

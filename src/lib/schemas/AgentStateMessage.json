@@ -1,11 +1,12 @@
 {
   "$defs": {
     "TurnState": {
-      "description": "Where the conversation is, as far as the agent knows.\n\nThe frontend's turn machine mirrors these states; ``deciding`` is its own\nstate because the decision layer runs between speech end and first audio,\nand hiding that would misrepresent what the system is doing.",
+      "description": "Where the conversation is, as far as the agent knows.\n\nThe frontend's turn machine mirrors these states; ``deciding`` is its own\nstate because the decision layer runs between speech end and first audio,\nand hiding that would misrepresent what the system is doing. ``responding``\ncovers the stretch after the decision settles but before the first audio\narrives, so a slow answer never reads as the agent having gone idle.",
       "enum": [
         "idle",
         "listening",
         "deciding",
+        "responding",
         "speaking"
       ],
       "title": "TurnState",
