@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
 from kairos.config import database_settings
+from kairos.db.engine import asyncpg_url_and_connect_args
 from kairos.db.orm import Base
 
 # this is the Alembic Config object, which provides
@@ -21,9 +22,7 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 # DATABASE_URL from the environment is authoritative; alembic.ini has no URL.
-_url = database_settings().database_url
-if _url.startswith("postgresql://"):
-    _url = _url.replace("postgresql://", "postgresql+asyncpg://", 1)
+_url, _connect_args = asyncpg_url_and_connect_args(database_settings().database_url)
 config.set_main_option("sqlalchemy.url", _url)
 
 
@@ -68,6 +67,7 @@ async def run_async_migrations() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=_connect_args,
     )
 
     async with connectable.connect() as connection:
