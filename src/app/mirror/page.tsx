@@ -56,7 +56,9 @@ export default function MirrorPage() {
             Kairos doesn&apos;t know you yet — the Mirror fills in after your first
             conversation.
           </p>
-          <Button render={<Link href="/" />}>Start talking</Button>
+          <Button render={<Link href="/" />} nativeButton={false}>
+            Start talking
+          </Button>
         </Centered>
       </Shell>
     );
