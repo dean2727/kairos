@@ -1,6 +1,7 @@
 """Async engine and session factory construction."""
 
 import logging
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -16,6 +17,36 @@ logger = logging.getLogger(__name__)
 
 class DatabaseError(Exception):
     """Raised when the database engine cannot be constructed."""
+
+
+def asyncpg_url_and_connect_args(raw: str) -> tuple[str, dict[str, object]]:
+    """Rewrite a Postgres URL for SQLAlchemy asyncpg, including Railway SSL.
+
+    Args:
+        raw: A ``postgresql://``, ``postgres://``, or ``postgresql+asyncpg://`` URL.
+
+    Returns:
+        The asyncpg URL and any ``connect_args`` asyncpg needs (e.g. SSL).
+
+    Raises:
+        DatabaseError: If the URL scheme is not a Postgres variant.
+    """
+    if raw.startswith("postgres://"):
+        raw = "postgresql://" + raw[len("postgres://") :]
+    if raw.startswith("postgresql://"):
+        raw = "postgresql+asyncpg://" + raw[len("postgresql://") :]
+    if not raw.startswith("postgresql+asyncpg://"):
+        raise DatabaseError(f"unsupported database URL scheme: {raw.split(':', 1)[0]}")
+
+    parsed = urlparse(raw)
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    # asyncpg rejects libpq's sslmode=; Railway public URLs often include it.
+    sslmode = query.pop("sslmode", None)
+    connect_args: dict[str, object] = {}
+    if sslmode and sslmode.lower() not in {"disable", "allow", "prefer"}:
+        connect_args["ssl"] = True
+    cleaned = urlunparse(parsed._replace(query=urlencode(query)))
+    return cleaned, connect_args
 
 
 def build_engine(url: str | None = None) -> AsyncEngine:
@@ -34,9 +65,10 @@ def build_engine(url: str | None = None) -> AsyncEngine:
     """
     try:
         raw = url or database_settings().database_url
-        if raw.startswith("postgresql://"):
-            raw = raw.replace("postgresql://", "postgresql+asyncpg://", 1)
-        return create_async_engine(raw, pool_pre_ping=True)
+        async_url, connect_args = asyncpg_url_and_connect_args(raw)
+        return create_async_engine(
+            async_url, pool_pre_ping=True, connect_args=connect_args
+        )
     except Exception as exc:
         logger.exception("failed to build database engine")
         raise DatabaseError(f"could not build engine: {exc}") from exc
