@@ -48,23 +48,7 @@ export default function MirrorPage() {
     );
   }
 
-  if (mirror.status === "no-identity") {
-    return (
-      <Shell>
-        <Centered>
-          <p className="max-w-sm text-sm text-neutral-400">
-            Kairos doesn&apos;t know you yet — the Mirror fills in after your first
-            conversation.
-          </p>
-          <Button render={<Link href="/" />} nativeButton={false}>
-            Start talking
-          </Button>
-        </Centered>
-      </Shell>
-    );
-  }
-
-  if (mirror.status === "error" || !mirror.data || !mirror.userToken) {
+  if (mirror.status === "error" || !mirror.data || !mirror.token) {
     return (
       <Shell>
         <Centered>
@@ -77,7 +61,7 @@ export default function MirrorPage() {
     );
   }
 
-  const userToken = mirror.userToken;
+  const token = mirror.token;
   const { facts = [], traits = [], narrative = null, dice = [] } = mirror.data;
   const empty = facts.length === 0 && traits.length === 0 && !narrative && dice.length === 0;
 
@@ -136,7 +120,7 @@ export default function MirrorPage() {
             <FactCard
               key={fact.id}
               fact={fact}
-              userToken={userToken}
+              token={token}
               pending={mirror.pendingIds.has(fact.id)}
               onConfirm={() => void mirror.confirm(fact.id)}
               onContest={() => void mirror.contest(fact.id)}

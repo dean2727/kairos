@@ -26,14 +26,14 @@ const COMMITMENT_STYLE: Record<string, string> = {
 };
 
 /** The tape excerpts behind the claim, fetched when the dialog opens. */
-function TapeDialog({ userToken, fact }: { userToken: string; fact: MirrorFact }) {
+function TapeDialog({ token, fact }: { token: string; fact: MirrorFact }) {
   const [tape, setTape] = useState<TapeResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = async (open: boolean) => {
     if (!open || tape) return;
     try {
-      setTape(await fetchFactTape(userToken, fact.id));
+      setTape(await fetchFactTape(token, fact.id));
     } catch (cause) {
       setError(
         cause instanceof MirrorRequestError ? cause.message : "Could not load the tape.",
@@ -87,13 +87,13 @@ function TapeDialog({ userToken, fact }: { userToken: string; fact: MirrorFact }
 
 export function FactCard({
   fact,
-  userToken,
+  token,
   pending,
   onConfirm,
   onContest,
 }: {
   fact: MirrorFact;
-  userToken: string;
+  token: string;
   pending: boolean;
   onConfirm: () => void;
   onContest: () => void;
@@ -154,7 +154,7 @@ export function FactCard({
               {fact.disputed ? "Contested" : "Contest"}
             </Button>
           </div>
-          <TapeDialog userToken={userToken} fact={fact} />
+          <TapeDialog token={token} fact={fact} />
         </CardFooter>
       </Card>
     </motion.div>

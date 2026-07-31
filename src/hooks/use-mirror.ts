@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { readUserToken } from "@/lib/api";
+import { useAuth } from "@/components/auth-provider";
 import type { MirrorFact } from "@/lib/generated/MirrorFact";
 import type { MirrorResponse } from "@/lib/generated/MirrorResponse";
 import type { MirrorTrait } from "@/lib/generated/MirrorTrait";
@@ -14,7 +14,7 @@ import {
   MirrorRequestError,
 } from "@/lib/mirror-api";
 
-export type MirrorStatus = "loading" | "ready" | "no-identity" | "error";
+export type MirrorStatus = "loading" | "ready" | "error";
 
 export interface Mirror {
   status: MirrorStatus;
@@ -22,7 +22,8 @@ export interface Mirror {
   error: string | null;
   /** Fact/trait ids with a write in flight, so buttons can settle down. */
   pendingIds: ReadonlySet<string>;
-  userToken: string | null;
+  /** The bearer token the Mirror's own writes go out with. */
+  token: string | null;
   confirm: (factId: string) => Promise<void>;
   contest: (factId: string) => Promise<void>;
   annotate: (traitId: string, text: string) => Promise<void>;
@@ -45,16 +46,11 @@ export function useMirror(): Mirror {
   const [data, setData] = useState<MirrorResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
-  const [userToken, setUserToken] = useState<string | null>(null);
   const [loadCount, setLoadCount] = useState(0);
+  const { token } = useAuth();
 
   useEffect(() => {
-    const token = readUserToken();
-    setUserToken(token);
-    if (!token) {
-      setStatus("no-identity");
-      return;
-    }
+    if (!token) return;
     let cancelled = false;
     setStatus("loading");
     fetchMirror(token)
@@ -71,7 +67,7 @@ export function useMirror(): Mirror {
     return () => {
       cancelled = true;
     };
-  }, [loadCount]);
+  }, [loadCount, token]);
 
   const reload = useCallback(() => setLoadCount((count) => count + 1), []);
 
@@ -114,27 +110,27 @@ export function useMirror(): Mirror {
 
   const confirm = useCallback(
     async (factId: string) => {
-      if (!userToken) return;
-      await track(factId, async () => swapFact(await confirmFact(userToken, factId)));
+      if (!token) return;
+      await track(factId, async () => swapFact(await confirmFact(token, factId)));
     },
-    [userToken, track, swapFact],
+    [token, track, swapFact],
   );
 
   const contest = useCallback(
     async (factId: string) => {
-      if (!userToken) return;
-      await track(factId, async () => swapFact(await contestFact(userToken, factId)));
+      if (!token) return;
+      await track(factId, async () => swapFact(await contestFact(token, factId)));
     },
-    [userToken, track, swapFact],
+    [token, track, swapFact],
   );
 
   const annotate = useCallback(
     async (traitId: string, text: string) => {
-      if (!userToken) return;
-      await track(traitId, async () => swapTrait(await annotateTrait(userToken, traitId, text)));
+      if (!token) return;
+      await track(traitId, async () => swapTrait(await annotateTrait(token, traitId, text)));
     },
-    [userToken, track, swapTrait],
+    [token, track, swapTrait],
   );
 
-  return { status, data, error, pendingIds, userToken, confirm, contest, annotate, reload };
+  return { status, data, error, pendingIds, token, confirm, contest, annotate, reload };
 }

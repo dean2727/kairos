@@ -8,7 +8,8 @@ import Daily, {
 } from "@daily-co/daily-js";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
-import { createSession, readUserToken, SessionRequestError, storeUserToken } from "@/lib/api";
+import { useAuth } from "@/components/auth-provider";
+import { createSession, SessionRequestError } from "@/lib/api";
 import type { AgentStateMessage, TurnState } from "@/lib/generated/AgentStateMessage";
 import type { PushToTalkMessage } from "@/lib/generated/PushToTalkMessage";
 import type { SessionResponse } from "@/lib/generated/SessionResponse";
@@ -57,6 +58,7 @@ export interface KairosSession extends TurnMachineState {
 export function useKairosSession(): KairosSession {
   const [state, dispatch] = useReducer(turnReducer, initialTurnState);
   const [session, setSession] = useState<SessionResponse | null>(null);
+  const { token } = useAuth();
   const callRef = useRef<DailyCall | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const micCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -81,8 +83,7 @@ export function useKairosSession(): KairosSession {
     if (callRef.current) return;
     dispatch({ kind: "connecting" });
     try {
-      const created = await createSession(readUserToken());
-      storeUserToken(created.user_token);
+      const created = await createSession(token);
       setSession(created);
 
       const call = Daily.createCallObject({
@@ -121,7 +122,7 @@ export function useKairosSession(): KairosSession {
           : "Could not join the room. Check microphone permissions.";
       dispatch({ kind: "failed", message });
     }
-  }, [teardown]);
+  }, [teardown, token]);
 
   const disconnect = useCallback(async () => {
     await teardown();
