@@ -413,7 +413,15 @@ Prereq: `brew install railway && railway login`, then `railway link --project ka
 
 ### Shipping a change
 
-`railway up` uploads the working tree, not git HEAD — uncommitted edits deploy too.
+`api` and `web` are connected to GitHub, so **pushing to `main` deploys both**. Nothing
+else is needed for a normal change:
+
+```bash
+git push origin main
+```
+
+The `make deploy-*` targets still exist for deploying uncommitted work — `railway up`
+uploads the working tree rather than git HEAD:
 
 ```bash
 make deploy-api m="what changed"    # backend
@@ -421,12 +429,15 @@ make deploy-web m="what changed"    # frontend
 make deploy-all m="what changed"    # both
 ```
 
+Don't run them right after a push: the push-triggered build is already claiming the
+service and the manual upload is rejected with a bare `Deploy failed`.
+
 `api` runs `alembic upgrade head` as a pre-deploy step, so migrations apply before the
 new container serves traffic. A failed migration fails the deploy and keeps the old
 container up.
 
-The frontend bakes `NEXT_PUBLIC_KAIROS_API_URL` into the client bundle at build time, so
-changing that variable needs a rebuild (`make deploy-web`), not just a restart.
+The frontend bakes `NEXT_PUBLIC_KAIROS_API_URL` and `NEXT_PUBLIC_GOOGLE_CLIENT_ID` into
+the client bundle at build time, so changing either needs a rebuild, not just a restart.
 
 ### Running the digest in production
 
