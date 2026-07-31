@@ -39,6 +39,40 @@ Verify the repository round-trips every entity:
 cd api && uv run python scripts/verify_repo.py
 ```
 
+### Google sign-in
+
+Google SSO is the only way in: both pages sit behind it, and every API route
+except `/health` and `/auth/google` requires a bearer token.
+
+Create one **OAuth 2.0 Client ID** (type: *Web application*) in the
+[Google Cloud Console](https://console.cloud.google.com/apis/credentials), under a project
+with the *Google Identity Services* consent screen configured. Add every frontend origin to
+**Authorized JavaScript origins** — no redirect URIs are needed, because the browser gets the
+ID token directly rather than being redirected:
+
+```
+http://localhost:3000
+https://web-production-bec67d.up.railway.app
+```
+
+Then put the client id in `.env` twice — the API verifies tokens against it, and the browser
+needs it to render the button:
+
+```bash
+GOOGLE_CLIENT_ID=<client id>.apps.googleusercontent.com
+NEXT_PUBLIC_GOOGLE_CLIENT_ID=<the same value>
+KAIROS_JWT_SECRET=$(openssl rand -hex 32)   # already generated in .env
+```
+
+While the consent screen is in *Testing*, only accounts listed under **Audience → Test users**
+can sign in. Add your own address there, or publish the app.
+
+How it works: Google Identity Services hands the browser an ID token, `POST /auth/google`
+verifies it against Google's public keys, upserts the user on Google's `sub`, and returns a
+Kairos JWT (`KAIROS_JWT_TTL_DAYS`, default 30). There is no refresh flow — when the token
+expires you sign in again. Signing in never adopts a pre-SSO anonymous row, so old local
+history stays orphaned.
+
 ### Decision layer (Phase 1)
 
 Each node has a standalone verification script — no live LLM or audio needed (readers use
@@ -220,7 +254,8 @@ cd src && bun dev                                                     # UI at :3
 Or from the repo root, in two terminals: `make api` and `make web`.
 `make api` runs with `KAIROS_LOG_LEVEL=DEBUG` and appends to `api/logs/kairos.log`.
 
-Then open [localhost:3000](http://localhost:3000), press **Start talking**, and press the
+Then open [localhost:3000](http://localhost:3000), sign in with Google (see
+[Google sign-in](#google-sign-in)), press **Start talking**, and press the
 button (or the spacebar) to speak — press again when you are done. No need to hold it
 down. The orb reflects the turn machine: idle → listening → deciding → speaking.
 Speaking over Kairos cuts it off and logs the barge-in.
@@ -411,6 +446,12 @@ railway deployment list --service api --json
 - `digest` sets `railwayConfigFile` to `api/railway.digest.json`; otherwise it inherits
   `api/railway.json` and fails the API's `/health` check, which a one-shot job never
   answers.
+- `KAIROS_JWT_SECRET` must be identical on `api` and `digest`, and changing it signs
+  everyone out.
+- `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is baked into the `web` bundle at build time, so changing
+  it needs a redeploy (`make deploy-web`), not just a variable edit.
+- `web`'s deployed origin has to be listed under the Google client's authorized JavaScript
+  origins, or the button renders and then silently refuses.
 
 ## Development
 
