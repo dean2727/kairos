@@ -106,7 +106,7 @@
 - If you don't already have context on how to implement something in a library or SDK, look it up via the context7 MCP rather than guessing.
 - If you find a paramter, field, feature, etc., in the library code or the docs, and you aren't 100% on what to set for that field, do deeper research on it and select a reasonable value, perhaps with a comment above it explaining why.
 - If you are Cursor Cloud, invoke the `find-cross-session-memory` skill when looking at long-term memory.
-- When writing a Mermaid diagram, use a fenced `mermaid` block and declare the diagram type:
+- When writing a Mermaid diagram, use a fenced `mermaid` block and declare the diagram type. Do not embed HTML such as `<br/>` in labels or notes because it can prevent GitHub's Mermaid renderer from rendering the diagram; use plain-text, single-line labels instead:
 
   ```mermaid
   sequenceDiagram
