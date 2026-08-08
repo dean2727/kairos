@@ -80,8 +80,8 @@ sequenceDiagram
         D->>ASR: 16 kHz audio frames
         ASR-->>DP: InterimTranscriptionFrame
         opt At least 4 words and no speculation in flight
-            DP->>MEM: load once if needed; for_turn(interim)
-            MEM->>MEM: embed transcript; rank facts and traits
+            DP->>MEM: load once if needed, then for_turn(interim)
+            MEM->>MEM: embed transcript, then rank facts and traits
             MEM-->>DP: TurnMemory
             DP->>DEC: speculative decide(persist = false)
             DEC-->>DP: Decision + compiled system prompt
@@ -121,7 +121,7 @@ sequenceDiagram
     alt User presses Talk while Kairos speaks
         UI->>D: kairos.ptt = down
         D->>TG: press()
-        TG->>TG: broadcast_interruption(); record barge_in
+        TG->>TG: broadcast_interruption() and record barge_in
         TG-->>UI: kairos.state = listening
     else Response completes
         TG->>TG: record response_completed
