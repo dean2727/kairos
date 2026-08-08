@@ -188,4 +188,3 @@ estimates are intentionally not presented as observations.
 | LLM response start (TTFB) | <400 ms | Not instrumented | The main LLM cannot start until the decision prompt is installed. Speculation can hide readers during speech, but a miss can wait up to the 2,000 ms reader timeout. |
 | TTS first audio | <200 ms | Not isolated | ElevenLabs starts on the first sentence. TTS provider latency is not measured separately from generation and transport. |
 | Speech end → first audible response | <1,000 ms | Measured per turn; no baseline result committed | `SessionTimingTracker` records this end-to-end value and logs session p95. The current warning budget is 1,200 ms, plus 6,000 ms on the first turn, so configuration does not yet enforce this prototype target. |
-
