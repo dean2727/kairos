@@ -56,17 +56,17 @@ conversation proposed in the prior
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as User
-    participant UI as Browser<br/>TalkButton + useKairosSession
-    participant D as Daily WebRTC<br/>DailyCall / DailyTransport
-    participant TG as TurnGate<br/>external turn strategies
-    participant ASR as Deepgram ASR<br/>KairosDeepgramSTTService
+    participant U as User
+    participant UI as Browser (TalkButton, useKairosSession)
+    participant D as Daily WebRTC (DailyCall, DailyTransport)
+    participant TG as TurnGate (external turn strategies)
+    participant ASR as Deepgram ASR (KairosDeepgramSTTService)
     participant DP as DecisionProcessor
-    participant MEM as MemoryStore<br/>PostgresRepository + in-process ranking
-    participant DEC as Kairos decider<br/>readers + gate + bandit + playbook
-    participant AGG as LLMContextAggregatorPair<br/>user aggregator
-    participant LLM as OpenRouterLLMService<br/>KAIROS_MODEL_MAIN
-    participant TTS as ElevenLabsTTSService<br/>eleven_flash_v2_5
+    participant MEM as MemoryStore (PostgresRepository, in-process ranking)
+    participant DEC as Kairos decider (readers, gate, bandit, playbook)
+    participant AGG as LLMContextAggregatorPair (user aggregator)
+    participant LLM as OpenRouterLLMService (KAIROS_MODEL_MAIN)
+    participant TTS as ElevenLabsTTSService (eleven_flash_v2_5)
 
     U->>UI: Press Talk
     UI->>D: setLocalAudio(true)
@@ -95,7 +95,7 @@ sequenceDiagram
     TG->>ASR: UserStoppedSpeakingFrame
     TG-->>UI: kairos.state = deciding
     ASR-->>DP: final TranscriptionFrame(s)
-    Note over DP: Hold stop frame for 250 ms<br/>to collect late finals
+    Note over DP: Hold stop frame for 250 ms to collect late finals
 
     alt Final transcript materially matches speculation
         DP->>DP: Reuse speculative Decision

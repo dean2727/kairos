@@ -177,14 +177,14 @@ How the bandit sits between the readers and the model:
 
 ```mermaid
 flowchart TD
-    X["Turn features x_t<br/>(calibrated, with reliability weights)"] --> GATE{"Constitution gate<br/>hard rules, evaluated first"}
-    GATE -->|"feasible arm set A_safe"| DRAW["Thompson sampling:<br/>one draw per arm from posterior at phi(x_t, a)<br/>exploration clamped on high-stakes turns"]
-    THETA[("theta per user — Postgres<br/>posterior mean + error bars<br/>lives outside any context window")] --> DRAW
+    X["Turn features x_t (calibrated, with reliability weights)"] --> GATE{"Constitution gate — hard rules evaluated first"}
+    GATE -->|"feasible arm set A_safe"| DRAW["Thompson sampling: one draw per arm from posterior at phi(x_t, a); exploration clamped on high-stakes turns"]
+    THETA[("theta per user — Postgres; posterior mean + error bars; lives outside any context window")] --> DRAW
     DRAW --> WIN["Highest draw wins"]
-    WIN --> PB["Winning arm's playbook.md<br/>prepends to system prompt"]
-    PB --> LLM["Main model performs the move<br/>(never knows a bandit exists)"]
-    LLM --> TRACE[("Trace row: features, draws,<br/>arm, response, signals")]
-    TRACE -.->|"night shift: credit assignment<br/>corrects theta in batch"| THETA
+    WIN --> PB["Winning arm's playbook.md prepends to system prompt"]
+    PB --> LLM["Main model performs the move (never knows a bandit exists)"]
+    LLM --> TRACE[("Trace row: features, draws, arm, response, signals")]
+    TRACE -.->|"night shift: credit assignment corrects theta in batch"| THETA
 ```
 
 **N3 — Sensei corpus.** `api/sensei/constitution.md` (hard constraints: never flatter,
@@ -302,7 +302,7 @@ sequenceDiagram
     LLM-->>A: token stream
     A->>TTS: first sentence boundary pushed immediately
     TTS-->>U: first audio (target 0.8-1.2s after speech end)
-    Note over U,A: barge-in: user speaks over TTS -> cancel stream,<br/>flush buffer, log friction signal to trace
+    Note over U,A: barge-in: user speaks over TTS; cancel stream, flush buffer, log friction signal
     A->>A: write full trace row
 ```
 
@@ -365,23 +365,23 @@ edited in place:
 
 ```mermaid
 flowchart TD
-    TAPE[("Layer 0 — Verbatim tape<br/>immutable trace rows")]
-    FACTS["Layer 1 — Digest facts<br/>precision per channel: behavioral / stated / user-confirmed<br/>+ verifiable-by-tape flag + context embedding"]
-    TRAITS["Layer 2 — Conditioned traits<br/>base tendency + if-then exceptions + evidence scope<br/>precision weighted by context diversity"]
-    NARR["Layer 3 — Narrative synthesis<br/>free text, cites traits and facts"]
+    TAPE[("Layer 0 — Verbatim tape; immutable trace rows")]
+    FACTS["Layer 1 — Digest facts; precision per channel: behavioral / stated / user-confirmed; verifiable-by-tape flag + context embedding"]
+    TRAITS["Layer 2 — Conditioned traits; base tendency + if-then exceptions + evidence scope; precision weighted by context diversity"]
+    NARR["Layer 3 — Narrative synthesis; free text, cites traits and facts"]
     READERS["Readers (N4) — perception"]
     PROMPT["Main model system prompt — expression"]
     USER["User via the Mirror (N13)"]
 
     TAPE -->|"re-derived from scratch nightly"| FACTS
-    FACTS -->|"reflection: congruent evidence -> base tendency;<br/>clustered contradictions -> exceptions;<br/>diffuse contradictions -> precision haircut"| TRAITS
+    FACTS -->|"reflection: congruent evidence to base tendency; clustered contradictions to exceptions; diffuse contradictions to precision haircut"| TRAITS
     TRAITS -->|"re-derived, never incrementally edited"| NARR
     FACTS -->|"fact-conditioned run"| READERS
     TRAITS -->|"trait-conditioned run + divergence guard"| READERS
     NARR -->|"expression only"| PROMPT
     NARR -.->|"never feeds perception"| READERS
-    USER -->|"confirm / contest / annotate<br/>user-confirmed channel; behavior-capped on checkable claims"| FACTS
-    USER -->|"annotations parsed into<br/>exception hypotheses"| TRAITS
+    USER -->|"confirm / contest / annotate; user-confirmed channel; behavior-capped on checkable claims"| FACTS
+    USER -->|"annotations parsed into exception hypotheses"| TRAITS
 ```
 
 **N12 — Digests, conditioned traits, narrative synthesis.** Nightly job, three outputs:
@@ -529,22 +529,22 @@ The offline pipeline — labels flow up the pyramid, corrections flow down:
 
 ```mermaid
 flowchart TD
-    TAPE[("Day's verbatim traces")] --> T1["Tier 1 — verifiable outcomes<br/>(code ran, commitment confirmed)"]
-    TAPE --> T2["Tier 2 — behavioral detectors<br/>(rephrase, backtrack, barge-in, completion)<br/>each with a reliability score"]
-    CARDS["Retrospective cards from the Mirror"] --> AUDIT{"Directional audit<br/>vs tiers 1-2 on same trace"}
+    TAPE[("Day's verbatim traces")] --> T1["Tier 1 — verifiable outcomes (code ran, commitment confirmed)"]
+    TAPE --> T2["Tier 2 — behavioral detectors (rephrase, backtrack, barge-in, completion), each with a reliability score"]
+    CARDS["Retrospective cards from the Mirror"] --> AUDIT{"Directional audit vs tiers 1-2 on same trace"}
     AUDIT -->|"consistent"| GOLD["Gold label set"]
-    AUDIT -->|"more positive than tape:<br/>discount, surface to user"| EXCL["Exclusion log<br/>(feeds N20 fixtures)"]
-    AUDIT -->|"more negative than tape:<br/>hold out of refit"| PROBE["Proxy reliability audit<br/>+ human adjudication queue"]
-    T1 --> CA["Credit assignment:<br/>walk outcomes back to arm choices"]
+    AUDIT -->|"more positive than tape: discount, surface to user"| EXCL["Exclusion log (feeds N20 fixtures)"]
+    AUDIT -->|"more negative than tape: hold out of refit"| PROBE["Proxy reliability audit + human adjudication queue"]
+    T1 --> CA["Credit assignment: walk outcomes back to arm choices"]
     T2 --> CA
-    CA --> JUDGE["Tier 3 — offline judge:<br/>k-sample + NLI clustering + rubric grading"]
-    GOLD --> KAPPA{"Kappa gate:<br/>judge agrees with gold?"}
+    CA --> JUDGE["Tier 3 — offline judge: k-sample + NLI clustering + rubric grading"]
+    GOLD --> KAPPA{"Kappa gate: judge agrees with gold?"}
     JUDGE --> KAPPA
     KAPPA -->|"pass"| LABELS["Trusted labels"]
-    KAPPA -->|"fail"| FIX["Judge fixed before<br/>labels touch anything"]
-    LABELS --> ISO["Isotonic staircase refits<br/>per signal, per model"]
-    LABELS --> POST["Batch posterior recompute<br/>theta corrected, bars re-widened"]
-    TAPE --> RD["Digest -> traits -> narrative<br/>re-derivation, change-point check"]
+    KAPPA -->|"fail"| FIX["Judge fixed before labels touch anything"]
+    LABELS --> ISO["Isotonic staircase refits per signal, per model"]
+    LABELS --> POST["Batch posterior recompute; theta corrected, bars re-widened"]
+    TAPE --> RD["Digest to traits to narrative; re-derivation, change-point check"]
     ISO --> AM["Morning redeploy"]
     POST --> AM
     RD --> AM
