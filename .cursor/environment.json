@@ -1,4 +1,0 @@
-{
-  "name": "kairos",
-  "install": "mkdir -p \"$HOME/.cursor/skills-cursor/find-cross-session-memory\" && cp .cursor/skills/find-cross-session-memory/SKILL.md \"$HOME/.cursor/skills-cursor/find-cross-session-memory/SKILL.md\""
-}
