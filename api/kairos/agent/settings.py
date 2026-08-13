@@ -77,17 +77,13 @@ class AgentSettings(BaseSettings):
     deepgram_language: str = Field("en-US", validation_alias="DEEPGRAM_LANGUAGE")
     deepgram_filler_words: bool = Field(True, validation_alias="DEEPGRAM_FILLER_WORDS")
     deepgram_smart_format: bool = Field(False, validation_alias="DEEPGRAM_SMART_FORMAT")
-    deepgram_profanity_filter: bool = Field(
-        False, validation_alias="DEEPGRAM_PROFANITY_FILTER"
-    )
+    deepgram_profanity_filter: bool = Field(False, validation_alias="DEEPGRAM_PROFANITY_FILTER")
     elevenlabs_model: str = Field("eleven_flash_v2_5", validation_alias="ELEVENLABS_MODEL")
     audio_in_sample_rate: int = Field(16000, validation_alias="AUDIO_IN_SAMPLE_RATE")
     audio_out_sample_rate: int = Field(24000, validation_alias="AUDIO_OUT_SAMPLE_RATE")
     turn_stop_aggregation_ms: int = Field(250, validation_alias="TURN_STOP_AGGREGATION_MS")
     speculative_min_words: int = Field(4, validation_alias="SPECULATIVE_MIN_WORDS")
-    material_change_threshold: float = Field(
-        0.8, validation_alias="MATERIAL_CHANGE_THRESHOLD"
-    )
+    material_change_threshold: float = Field(0.8, validation_alias="MATERIAL_CHANGE_THRESHOLD")
     rephrase_similarity_threshold: float = Field(
         0.8, validation_alias="REPHRASE_SIMILARITY_THRESHOLD"
     )
@@ -116,20 +112,14 @@ class AgentSettings(BaseSettings):
         1.8, validation_alias="SILENCE_CHECKPOINT_BACKOFF", gt=1.0
     )
     silence_max_ms: int = Field(45000, validation_alias="SILENCE_MAX_MS", gt=0)
-    silence_max_checkpoints: int = Field(
-        6, validation_alias="SILENCE_MAX_CHECKPOINTS", ge=1
-    )
+    silence_max_checkpoints: int = Field(6, validation_alias="SILENCE_MAX_CHECKPOINTS", ge=1)
     user_turn_stop_timeout_s: float = Field(
         90.0, validation_alias="USER_TURN_STOP_TIMEOUT_S", gt=0.0
     )
     interrupt_min_words: int = Field(3, validation_alias="INTERRUPT_MIN_WORDS", ge=1)
     speculative_max_reads: int = Field(4, validation_alias="SPECULATIVE_MAX_READS", ge=1)
-    speculative_min_word_delta: int = Field(
-        5, validation_alias="SPECULATIVE_MIN_WORD_DELTA", ge=1
-    )
-    resume_after_close_ms: int = Field(
-        1500, validation_alias="RESUME_AFTER_CLOSE_MS", gt=0
-    )
+    speculative_min_word_delta: int = Field(5, validation_alias="SPECULATIVE_MIN_WORD_DELTA", ge=1)
+    resume_after_close_ms: int = Field(1500, validation_alias="RESUME_AFTER_CLOSE_MS", gt=0)
 
     @model_validator(mode="after")
     def validate_turn_timers(self) -> "AgentSettings":
@@ -146,11 +136,7 @@ class AgentSettings(BaseSettings):
         smart_ms = self.smart_turn_stop_secs * 1000.0
         timeout_ms = self.user_turn_stop_timeout_s * 1000.0
         if not (
-            vad_ms
-            < self.silence_first_checkpoint_ms
-            < self.silence_max_ms
-            < smart_ms
-            < timeout_ms
+            vad_ms < self.silence_first_checkpoint_ms < self.silence_max_ms < smart_ms < timeout_ms
         ):
             raise ValueError(
                 "turn timers must satisfy VAD_STOP_SECS < SILENCE_FIRST_CHECKPOINT_MS "

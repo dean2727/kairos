@@ -15,7 +15,7 @@ export type Type = "kairos.state";
  * covers the stretch after the decision settles but before the first audio
  * arrives, so a slow answer never reads as the agent having gone idle.
  */
-export type TurnState = "idle" | "listening" | "deciding" | "responding" | "speaking";
+export type TurnState = "idle" | "listening" | "holding" | "deciding" | "responding" | "speaking";
 
 /**
  * Agent to client: the turn state changed.

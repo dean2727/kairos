@@ -28,8 +28,8 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-from kairos.agent.messages import TurnState
 from kairos.agent.acoustic import AcousticTracker
+from kairos.agent.messages import TurnState
 from kairos.agent.notify import NullNotifier, TurnStateNotifier
 from kairos.agent.prosody import SessionTimingTracker
 from kairos.agent.settings import AgentSettings, TurnMode, agent_settings

@@ -9,11 +9,11 @@ only thing under test.
 import logging
 from typing import Any
 
-from pipecat.frames.frames import TTSSpeakFrame
 from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
 from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.frames.frames import TTSSpeakFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -29,12 +29,12 @@ from pipecat.turns.user_stop import (
     ExternalUserTurnStopStrategy,
     TurnAnalyzerUserTurnStopStrategy,
 )
-from kairos.agent.acoustic import AcousticTracker
-from kairos.agent.decision_gate import SmartTurnDecisionGate
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 from pydantic import ValidationError
 
+from kairos.agent.acoustic import AcousticTracker
+from kairos.agent.decision_gate import SmartTurnDecisionGate
 from kairos.agent.decision_processor import DecisionProcessor, ResponseRecorder
 from kairos.agent.messages import PushToTalkMessage, PushToTalkState
 from kairos.agent.notify import DailyStateNotifier

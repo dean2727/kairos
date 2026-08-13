@@ -31,8 +31,8 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.settings import LLMSettings
 
-from kairos.agent.prosody import SessionTimingTracker
 from kairos.agent.acoustic import AcousticTracker
+from kairos.agent.prosody import SessionTimingTracker
 from kairos.agent.settings import AgentSettings, TurnMode, agent_settings
 from kairos.agent.signals import TurnRecorder
 from kairos.agent.text_similarity import normalize_words, word_similarity

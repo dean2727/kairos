@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 
 from pipecat.frames.frames import TranscriptionFrame
 
-from kairos.agent.errors import TranscriptTimingError
 from kairos.agent.acoustic import AcousticSnapshot
+from kairos.agent.errors import TranscriptTimingError
 from kairos.decision.readers_types import BaselineStat, ProsodyTimings
 
 logger = logging.getLogger(__name__)

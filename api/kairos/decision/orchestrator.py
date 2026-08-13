@@ -26,7 +26,7 @@ from kairos.decision.calibration import CalibrationRegistry, default_registry
 from kairos.decision.gate import GateContext, gate_settings
 from kairos.decision.readers import ReaderInput, extract_features
 from kairos.decision.readers_llm import ReaderLLMClient, load_prompt
-from kairos.models import DecisionKind, FeatureValue, SILENCE_ARMS, SPEECH_ARMS, Trace
+from kairos.models import SILENCE_ARMS, SPEECH_ARMS, DecisionKind, FeatureValue, Trace
 from kairos.repository import Repository
 from kairos.sensei import SenseiCorpus, load_corpus
 

@@ -5,6 +5,7 @@
       "enum": [
         "idle",
         "listening",
+        "holding",
         "deciding",
         "responding",
         "speaking"

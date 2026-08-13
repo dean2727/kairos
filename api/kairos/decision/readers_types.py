@@ -28,9 +28,7 @@ class ReaderSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
 
     interpretation_samples: int = Field(3, validation_alias="READER_SAMPLES")
-    embedding_model: str = Field(
-        "BAAI/bge-small-en-v1.5", validation_alias="EMBEDDING_MODEL"
-    )
+    embedding_model: str = Field("BAAI/bge-small-en-v1.5", validation_alias="EMBEDDING_MODEL")
 
 
 @lru_cache

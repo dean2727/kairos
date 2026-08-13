@@ -288,10 +288,12 @@ Or from the repo root, in two terminals: `make api` and `make web`.
 `make api` runs with `LOG_LEVEL=DEBUG` and appends to `api/logs/kairos.log`.
 
 Then open [localhost:3000](http://localhost:3000), sign in with Google (see
-[Google sign-in](#google-sign-in)), press **Start talking**, and press the
-button (or the spacebar) to speak — press again when you are done. No need to hold it
-down. The orb reflects the turn machine: idle → listening → deciding → speaking.
-Speaking over Kairos cuts it off and logs the barge-in.
+[Google sign-in](#google-sign-in)), and press **Start talking**. The microphone
+stays open; the button is a real transport-level mute. Silero VAD and local
+Smart Turn v3 detect the boundary, and the orb reflects idle → listening →
+holding/deciding → speaking. Speaking over Kairos cuts it off and logs the
+barge-in. When Kairos deliberately stays quiet, the UI says *Giving you space
+to think* rather than looking hung.
 
 Health, including how many conversations are live: `curl localhost:8000/health`.
 
