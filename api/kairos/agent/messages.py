@@ -27,6 +27,7 @@ class TurnState(StrEnum):
 
     IDLE = "idle"
     LISTENING = "listening"
+    HOLDING = "holding"
     DECIDING = "deciding"
     RESPONDING = "responding"
     SPEAKING = "speaking"

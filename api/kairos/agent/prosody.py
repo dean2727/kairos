@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pipecat.frames.frames import TranscriptionFrame
 
 from kairos.agent.errors import TranscriptTimingError
+from kairos.agent.acoustic import AcousticSnapshot
 from kairos.decision.readers_types import BaselineStat, ProsodyTimings
 
 logger = logging.getLogger(__name__)
@@ -27,7 +28,20 @@ logger = logging.getLogger(__name__)
 FILLER_WORDS = frozenset({"uh", "um", "mhmm", "mm-mm", "uh-uh", "uh-huh", "nuh-uh"})
 
 # Signals that carry a per-user baseline; names match the N4 reader contract.
-_BASELINE_SIGNALS = ("pause", "speech_rate", "filler_rate", "response_latency")
+_BASELINE_SIGNALS = (
+    "pause",
+    "speech_rate",
+    "filler_rate",
+    "response_latency",
+    "turn_completion",
+    "completion_trend",
+    "incomplete_pauses",
+    "longest_mid_turn_pause",
+    "loudness_mean",
+    "loudness_variance",
+    "terminal_loudness_slope",
+    "voiced_ratio",
+)
 
 _MS_PER_S = 1000.0
 _SECONDS_PER_MINUTE = 60.0
@@ -239,7 +253,7 @@ class SessionTimingTracker:
             return None
         return statistics.pstdev(self._latencies_ms)
 
-    def prosody(self) -> ProsodyTimings:
+    def prosody(self, acoustic: AcousticSnapshot | None = None) -> ProsodyTimings:
         """Measure the prosody slots for the turn as it currently stands.
 
         Pure: safe to call for a speculative read mid-utterance and again on
@@ -266,6 +280,7 @@ class SessionTimingTracker:
         if words:
             filler_rate = sum(word.text in FILLER_WORDS for word in words) / len(words)
 
+        snapshot = acoustic or AcousticSnapshot()
         return ProsodyTimings(
             pause_before_ms=pause_before_ms,
             speech_rate_wpm=speech_rate_wpm,
@@ -273,6 +288,14 @@ class SessionTimingTracker:
             response_latency_ms=self._response_latency_ms(),
             session_latency_median_ms=self._session_median_ms(),
             session_latency_jitter_ms=self._session_jitter_ms(),
+            turn_completion_confidence=snapshot.completion_confidence,
+            completion_confidence_trend=snapshot.completion_confidence_trend,
+            incomplete_pause_count=snapshot.incomplete_pause_count,
+            longest_mid_turn_pause_ms=snapshot.longest_mid_turn_pause_ms,
+            loudness_mean_dbfs=snapshot.loudness_mean_dbfs,
+            loudness_variance=snapshot.loudness_variance,
+            terminal_loudness_slope=snapshot.terminal_loudness_slope,
+            voiced_ratio=snapshot.voiced_ratio,
         )
 
     def commit(self, timings: ProsodyTimings) -> None:
@@ -292,6 +315,14 @@ class SessionTimingTracker:
             ("pause", timings.pause_before_ms),
             ("speech_rate", timings.speech_rate_wpm),
             ("filler_rate", timings.filler_rate),
+            ("turn_completion", timings.turn_completion_confidence),
+            ("completion_trend", timings.completion_confidence_trend),
+            ("incomplete_pauses", timings.incomplete_pause_count),
+            ("longest_mid_turn_pause", timings.longest_mid_turn_pause_ms),
+            ("loudness_mean", timings.loudness_mean_dbfs),
+            ("loudness_variance", timings.loudness_variance),
+            ("terminal_loudness_slope", timings.terminal_loudness_slope),
+            ("voiced_ratio", timings.voiced_ratio),
         ):
             if value is not None:
                 self._samples[name].append(value)

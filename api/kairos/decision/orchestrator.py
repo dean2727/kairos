@@ -26,7 +26,7 @@ from kairos.decision.calibration import CalibrationRegistry, default_registry
 from kairos.decision.gate import GateContext, gate_settings
 from kairos.decision.readers import ReaderInput, extract_features
 from kairos.decision.readers_llm import ReaderLLMClient, load_prompt
-from kairos.models import FeatureValue, Trace
+from kairos.models import DecisionKind, FeatureValue, SILENCE_ARMS, SPEECH_ARMS, Trace
 from kairos.repository import Repository
 from kairos.sensei import SenseiCorpus, load_corpus
 
@@ -80,6 +80,7 @@ class DecisionRequest(BaseModel):
     user_id: uuid.UUID
     session_id: uuid.UUID
     turn_index: int = 0
+    decision_kind: DecisionKind = DecisionKind.UTTERANCE
     turn: ReaderInput
     narrative: str | None = None
     relationship: RelationshipState = Field(default_factory=RelationshipState)
@@ -94,6 +95,7 @@ class Decision(BaseModel):
     user_id: uuid.UUID
     session_id: uuid.UUID
     turn_index: int
+    decision_kind: DecisionKind
     transcript: str
     raw_features: dict[str, FeatureValue]
     calibrated_features: dict[str, FeatureValue]
@@ -121,6 +123,7 @@ class Decision(BaseModel):
             user_id=self.user_id,
             session_id=self.session_id,
             turn_index=self.turn_index,
+            decision_kind=self.decision_kind,
             transcript=self.transcript,
             raw_features=self.raw_features,
             calibrated_features=self.calibrated_features,
@@ -352,6 +355,11 @@ async def decide(
         calibrated = curves.calibrate_all(raw_features, slug)
         versions = curves.versions(slug, sorted(calibrated))
     with _stage(latencies, "draw"):
+        candidate_arms = (
+            SILENCE_ARMS
+            if request.decision_kind is DecisionKind.SILENCE_CHECKPOINT
+            else SPEECH_ARMS
+        )
         choice = await choose_arm(
             request.user_id,
             calibrated,
@@ -360,6 +368,7 @@ async def decide(
             constitution_text=sensei.constitution,
             rng=rng,
             seed=seed,
+            candidate_arms=candidate_arms,
         )
     with _stage(latencies, "compile"):
         system_prompt = compile_system_prompt(
@@ -372,6 +381,7 @@ async def decide(
         user_id=request.user_id,
         session_id=request.session_id,
         turn_index=request.turn_index,
+        decision_kind=request.decision_kind,
         transcript=request.turn.transcript,
         raw_features=raw_features,
         calibrated_features=calibrated,

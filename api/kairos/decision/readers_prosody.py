@@ -62,6 +62,14 @@ def prosody_features(
         ("pause", timings.pause_before_ms),
         ("speech_rate", timings.speech_rate_wpm),
         ("filler_rate", timings.filler_rate),
+        ("turn_completion", timings.turn_completion_confidence),
+        ("completion_trend", timings.completion_confidence_trend),
+        ("incomplete_pauses", timings.incomplete_pause_count),
+        ("longest_mid_turn_pause", timings.longest_mid_turn_pause_ms),
+        ("loudness_mean", timings.loudness_mean_dbfs),
+        ("loudness_variance", timings.loudness_variance),
+        ("terminal_loudness_slope", timings.terminal_loudness_slope),
+        ("voiced_ratio", timings.voiced_ratio),
     )
     features.update(
         {

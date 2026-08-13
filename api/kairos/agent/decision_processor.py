@@ -32,7 +32,8 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.settings import LLMSettings
 
 from kairos.agent.prosody import SessionTimingTracker
-from kairos.agent.settings import AgentSettings, agent_settings
+from kairos.agent.acoustic import AcousticTracker
+from kairos.agent.settings import AgentSettings, TurnMode, agent_settings
 from kairos.agent.signals import TurnRecorder
 from kairos.agent.text_similarity import normalize_words, word_similarity
 from kairos.agent.turn_gate import TurnSettledFrame
@@ -40,6 +41,7 @@ from kairos.decision.orchestrator import Decision, DecisionRequest, Relationship
 from kairos.decision.readers_llm import ReaderLLMClient
 from kairos.decision.readers_types import ReaderInput
 from kairos.memory import MemoryStore, TurnMemory
+from kairos.models import DecisionKind
 from kairos.repository import Repository, RepositoryError
 from kairos.sensei import SenseiCorpus
 
@@ -80,6 +82,7 @@ class DecisionProcessor(FrameProcessor):
         reader_client: ReaderLLMClient | None = None,
         model_slug: str | None = None,
         memory: MemoryStore | None = None,
+        acoustic: AcousticTracker | None = None,
         **kwargs,
     ) -> None:
         """Wire the decision layer into a session's pipeline.
@@ -114,10 +117,13 @@ class DecisionProcessor(FrameProcessor):
         self._reader_client = reader_client
         self._model_slug = model_slug
         self._memory = memory if memory is not None else MemoryStore(repo, user_id)
+        self._acoustic = acoustic or AcousticTracker()
         self._turn_index = 0
         self._rephrase_count = 0
         self._previous_transcript = ""
         self._speculation: _Speculation | None = None
+        self._speculation_count = 0
+        self._latest_interim = ""
         self._pending_parts: list[str] = []
         self._finalize_task: asyncio.Task | None = None
         self._listening = False
@@ -153,7 +159,10 @@ class DecisionProcessor(FrameProcessor):
             await self._on_final(frame)
             await self.push_frame(frame, direction)
             return
-        if isinstance(frame, UserStoppedSpeakingFrame):
+        if isinstance(frame, UserStoppedSpeakingFrame) and (
+            self._settings.turn_mode is TurnMode.PUSH_TO_TALK
+            or direction is FrameDirection.DOWNSTREAM
+        ):
             await self._hold_stop_until_settled(frame, direction)
             return
 
@@ -170,6 +179,8 @@ class DecisionProcessor(FrameProcessor):
             await self._settle_turn()
             await self._release_held_stop()
         self._listening = True
+        self._speculation_count = 0
+        self._latest_interim = ""
 
     async def _on_final(self, frame: TranscriptionFrame) -> None:
         """Fold one Deepgram final into the open utterance without settling yet.
@@ -284,7 +295,7 @@ class DecisionProcessor(FrameProcessor):
             transcript=transcript,
             facts=memory.facts,
             traits=memory.traits,
-            prosody=self._timing.prosody(),
+            prosody=self._timing.prosody(self._acoustic.snapshot()),
             turn_count=self._turn_index,
             rephrase_rate=rephrase_rate,
             baselines=self._timing.baselines(),
@@ -321,7 +332,12 @@ class DecisionProcessor(FrameProcessor):
         return state
 
     def _request(
-        self, transcript: str, rephrase_rate: float, memory: TurnMemory
+        self,
+        transcript: str,
+        rephrase_rate: float,
+        memory: TurnMemory,
+        *,
+        decision_kind: DecisionKind = DecisionKind.UTTERANCE,
     ) -> DecisionRequest:
         """Build the decision request for one read of this turn.
 
@@ -340,6 +356,7 @@ class DecisionProcessor(FrameProcessor):
             user_id=self._user_id,
             session_id=self._session_id,
             turn_index=self._turn_index,
+            decision_kind=decision_kind,
             turn=self._reader_input(transcript, rephrase_rate, memory),
             narrative=memory.narrative,
             relationship=self._relationship(memory),
@@ -370,7 +387,13 @@ class DecisionProcessor(FrameProcessor):
             logger.exception("memory retrieval failed; deciding memory-free")
             return TurnMemory()
 
-    async def _decide(self, transcript: str, rephrase_rate: float) -> Decision:
+    async def _decide(
+        self,
+        transcript: str,
+        rephrase_rate: float,
+        *,
+        decision_kind: DecisionKind = DecisionKind.UTTERANCE,
+    ) -> Decision:
         """Run one decision without writing it to the tape.
 
         Args:
@@ -388,7 +411,12 @@ class DecisionProcessor(FrameProcessor):
         """
         memory = await self._turn_memory(transcript)
         return await decide(
-            self._request(transcript, rephrase_rate, memory),
+            self._request(
+                transcript,
+                rephrase_rate,
+                memory,
+                decision_kind=decision_kind,
+            ),
             self._repo,
             loaded_corpus=self._corpus,
             client=self._reader_client,
@@ -405,7 +433,10 @@ class DecisionProcessor(FrameProcessor):
         Raises:
             RuntimeError: If the processor's task manager is not set up yet.
         """
+        self._latest_interim = transcript
         if self._speculation is not None:
+            return
+        if self._speculation_count >= self._settings.speculative_max_reads:
             return
         if len(normalize_words(transcript)) < self._settings.speculative_min_words:
             return
@@ -414,7 +445,22 @@ class DecisionProcessor(FrameProcessor):
             transcript=transcript,
             task=self.create_task(self._decide(transcript, rephrase_rate), "speculative_decision"),
         )
+        self._speculation_count += 1
         logger.debug("speculative read started on %d chars", len(transcript))
+
+    async def refresh_speculation(self) -> None:
+        """Re-read at a natural pause when enough new words have arrived.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        transcript = self._latest_interim.strip()
+        previous = "" if self._speculation is None else self._speculation.transcript
+        delta = len(normalize_words(transcript)) - len(normalize_words(previous))
+        if not transcript or delta < self._settings.speculative_min_word_delta:
+            return
+        await self._cancel_speculation()
+        self._maybe_speculate(transcript)
 
     def _is_rephrase(self, transcript: str) -> bool:
         """Judge whether this turn restates the previous one.
@@ -490,7 +536,7 @@ class DecisionProcessor(FrameProcessor):
             logger.exception("decision failed; continuing on the previous system prompt")
             return None
 
-    async def _settle_turn(self) -> None:
+    async def _settle_turn(self, *, inject_settings: bool = True) -> Decision | None:
         """Decide the closed utterance once, and record it.
 
         Settling is reported upstream either way, so the turn gate can tell
@@ -505,24 +551,25 @@ class DecisionProcessor(FrameProcessor):
             await self._cancel_speculation()
             logger.debug("closed turn had no transcript; nothing to decide")
             await self.push_frame(TurnSettledFrame(has_content=False), FrameDirection.UPSTREAM)
-            return
+            return None
 
         is_rephrase = self._is_rephrase(transcript)
         rephrase_rate = self._rephrase_rate(is_rephrase)
 
         decision = await self._resolve(transcript, rephrase_rate)
-        timings = self._timing.prosody()
+        timings = self._timing.prosody(self._acoustic.snapshot())
         self._timing.commit(timings)
 
         if decision is not None:
             # The delta only replaces the system instruction, so the playbook
             # for this turn lands without touching the conversation history.
-            await self.push_frame(
-                LLMUpdateSettingsFrame(
-                    delta=LLMSettings(system_instruction=decision.system_prompt)
-                ),
-                FrameDirection.DOWNSTREAM,
-            )
+            if inject_settings:
+                await self.push_frame(
+                    LLMUpdateSettingsFrame(
+                        delta=LLMSettings(system_instruction=decision.system_prompt)
+                    ),
+                    FrameDirection.DOWNSTREAM,
+                )
             await self._record(decision, transcript, is_rephrase)
             if decision.chosen_arm in _CHALLENGE_ARMS:
                 # Subsequent turns may not repeat this challenge as pressure.
@@ -534,6 +581,45 @@ class DecisionProcessor(FrameProcessor):
         # Even a failed decision proceeds to the LLM on the previous prompt,
         # so an answer is coming either way.
         await self.push_frame(TurnSettledFrame(has_content=True), FrameDirection.UPSTREAM)
+        return decision
+
+    async def prepare_context(self) -> Decision | None:
+        """Settle the current smart-turn utterance before LLM context runs.
+
+        Returns:
+            The decision whose prompt must be installed, or ``None`` on a
+            degraded/empty turn.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        await self._cancel_finalize()
+        return await self._settle_turn(inject_settings=False)
+
+    async def decide_silence_checkpoint(self) -> Decision | None:
+        """Draw one silence arm without closing the current user turn.
+
+        Returns:
+            A persisted silence-checkpoint decision, or ``None`` when there is
+            not enough transcript to read.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        transcript = (self._latest_interim or self._joined_transcript()).strip()
+        if not transcript:
+            return None
+        try:
+            decision = await self._decide(
+                transcript,
+                self._rephrase_rate(self._is_rephrase(transcript)),
+                decision_kind=DecisionKind.SILENCE_CHECKPOINT,
+            )
+        except Exception:
+            logger.exception("silence checkpoint decision failed; holding silence")
+            return None
+        await self._record(decision, transcript, False)
+        return decision
 
     async def _record(self, decision: Decision, transcript: str, is_rephrase: bool) -> None:
         """Write the turn's trace row and any signal it already carries.

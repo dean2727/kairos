@@ -176,17 +176,23 @@ _RULES: tuple[_GateRule, ...] = (
 )
 
 
-def feasible_arms(context: GateContext, constitution_text: str) -> list[str]:
+def feasible_arms(
+    context: GateContext,
+    constitution_text: str,
+    *,
+    candidate_arms: tuple[str, ...] = ARMS,
+) -> list[str]:
     """Return the feasible arm set for one turn, gated by the constitution.
 
     Hard and rule-based, applied before any scoring: an arm removed here can
-    never be drawn by the bandit. ``admit_ignorance`` is always feasible, so
-    the result is never empty.
+    never be drawn. The candidate set must include its decision kind's safe
+    fallback (``admit_ignorance`` or ``hold_silence``).
 
     Args:
         context: The turn's gate context (stakes, commitment state, history).
         constitution_text: The loaded constitution markdown; rules whose
             anchor heading is absent are skipped.
+        candidate_arms: Decision-kind-specific arms eligible for this draw.
 
     Returns:
         Feasible arm names, in canonical :data:`kairos.models.ARMS` order.
@@ -207,7 +213,10 @@ def feasible_arms(context: GateContext, constitution_text: str) -> list[str]:
         if rule.anchor in constitution_text and rule.applies(context, threshold)
         for arm in rule.forbidden_arms
     }
-    feasible = [arm for arm in ARMS if arm not in forbidden]
+    unknown = set(candidate_arms).difference(ARMS)
+    if unknown:
+        raise GateInputError(f"unknown candidate arms: {sorted(unknown)}")
+    feasible = [arm for arm in candidate_arms if arm not in forbidden]
 
     if not feasible:
         raise EmptyFeasibleSetError(

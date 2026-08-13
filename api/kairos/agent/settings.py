@@ -5,9 +5,10 @@ here so nothing about the realtime path is hardcoded.
 """
 
 import logging
+from enum import StrEnum
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from kairos.config import ConfigError
@@ -16,6 +17,13 @@ logger = logging.getLogger(__name__)
 
 # Same search order as kairos.config so services run from api/ or the repo root.
 _ENV_FILES = (".env", "../.env")
+
+
+class TurnMode(StrEnum):
+    """How user turn boundaries are detected."""
+
+    PUSH_TO_TALK = "push_to_talk"
+    SMART_TURN = "smart_turn"
 
 
 class AgentSettings(BaseSettings):
@@ -90,6 +98,65 @@ class AgentSettings(BaseSettings):
     silent_turn_timeout_ms: int = Field(4000, validation_alias="SILENT_TURN_TIMEOUT_MS")
     idle_timeout_s: int = Field(300, validation_alias="SESSION_IDLE_TIMEOUT_S")
     greeting: str = Field("", validation_alias="GREETING")
+    turn_mode: TurnMode = Field(TurnMode.SMART_TURN, validation_alias="TURN_MODE")
+    vad_stop_secs: float = Field(0.2, validation_alias="VAD_STOP_SECS", gt=0.0)
+    vad_confidence: float = Field(0.7, validation_alias="VAD_CONFIDENCE", ge=0.0, le=1.0)
+    smart_turn_stop_secs: float = Field(60.0, validation_alias="SMART_TURN_STOP_SECS")
+    smart_turn_pre_speech_ms: float = Field(
+        500.0, validation_alias="SMART_TURN_PRE_SPEECH_MS", ge=0.0
+    )
+    smart_turn_max_duration_secs: float = Field(
+        8.0, validation_alias="SMART_TURN_MAX_DURATION_SECS", gt=0.0
+    )
+    smart_turn_cpu_count: int = Field(1, validation_alias="SMART_TURN_CPU_COUNT", ge=1)
+    silence_first_checkpoint_ms: int = Field(
+        1500, validation_alias="SILENCE_FIRST_CHECKPOINT_MS", gt=0
+    )
+    silence_checkpoint_backoff: float = Field(
+        1.8, validation_alias="SILENCE_CHECKPOINT_BACKOFF", gt=1.0
+    )
+    silence_max_ms: int = Field(45000, validation_alias="SILENCE_MAX_MS", gt=0)
+    silence_max_checkpoints: int = Field(
+        6, validation_alias="SILENCE_MAX_CHECKPOINTS", ge=1
+    )
+    user_turn_stop_timeout_s: float = Field(
+        90.0, validation_alias="USER_TURN_STOP_TIMEOUT_S", gt=0.0
+    )
+    interrupt_min_words: int = Field(3, validation_alias="INTERRUPT_MIN_WORDS", ge=1)
+    speculative_max_reads: int = Field(4, validation_alias="SPECULATIVE_MAX_READS", ge=1)
+    speculative_min_word_delta: int = Field(
+        5, validation_alias="SPECULATIVE_MIN_WORD_DELTA", ge=1
+    )
+    resume_after_close_ms: int = Field(
+        1500, validation_alias="RESUME_AFTER_CLOSE_MS", gt=0
+    )
+
+    @model_validator(mode="after")
+    def validate_turn_timers(self) -> "AgentSettings":
+        """Require the silence policy to beat both library fallbacks.
+
+        Returns:
+            The validated settings.
+
+        Raises:
+            ValueError: If a library timer could pre-empt Kairos's silence
+                checkpoints or ceiling.
+        """
+        vad_ms = self.vad_stop_secs * 1000.0
+        smart_ms = self.smart_turn_stop_secs * 1000.0
+        timeout_ms = self.user_turn_stop_timeout_s * 1000.0
+        if not (
+            vad_ms
+            < self.silence_first_checkpoint_ms
+            < self.silence_max_ms
+            < smart_ms
+            < timeout_ms
+        ):
+            raise ValueError(
+                "turn timers must satisfy VAD_STOP_SECS < SILENCE_FIRST_CHECKPOINT_MS "
+                "< SILENCE_MAX_MS < SMART_TURN_STOP_SECS < USER_TURN_STOP_TIMEOUT_S"
+            )
+        return self
 
 
 @lru_cache

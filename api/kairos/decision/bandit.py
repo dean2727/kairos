@@ -23,7 +23,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from kairos.config import ConfigError, bandit_settings
 from kairos.decision.gate import GateContext, feasible_arms, gate_settings
-from kairos.models import ArmPosterior, FeatureValue
+from kairos.models import ARMS, ArmPosterior, FeatureValue
 from kairos.repository import Repository
 from kairos.sensei import load_corpus
 
@@ -337,6 +337,7 @@ async def choose_arm(
     rng: np.random.Generator | None = None,
     seed: int | None = None,
     include_snapshot: bool = False,
+    candidate_arms: tuple[str, ...] = ARMS,
 ) -> ArmChoice:
     """Gate, then Thompson-sample an arm for one turn.
 
@@ -356,6 +357,7 @@ async def choose_arm(
         rng: Injectable numpy generator for deterministic tests.
         seed: Seed for a fresh generator when ``rng`` is absent.
         include_snapshot: Attach the posteriors used to the result.
+        candidate_arms: Decision-kind-specific arms eligible for the draw.
 
     Returns:
         The :class:`ArmChoice` for this turn.
@@ -370,7 +372,7 @@ async def choose_arm(
     if constitution_text is None:
         constitution_text = (await asyncio.to_thread(load_corpus)).constitution
 
-    feasible = feasible_arms(context, constitution_text)
+    feasible = feasible_arms(context, constitution_text, candidate_arms=candidate_arms)
     generator = _resolve_rng(rng, seed)
     x = phi(features)
 

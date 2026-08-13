@@ -10,6 +10,10 @@ import logging
 from typing import Any
 
 from pipecat.frames.frames import TTSSpeakFrame
+from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -20,8 +24,13 @@ from pipecat.processors.aggregators.llm_response_universal import (
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
 from pipecat.services.openrouter.llm import OpenRouterLLMService
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
-from pipecat.turns.user_start import ExternalUserTurnStartStrategy
-from pipecat.turns.user_stop import ExternalUserTurnStopStrategy
+from pipecat.turns.user_start import ExternalUserTurnStartStrategy, MinWordsUserTurnStartStrategy
+from pipecat.turns.user_stop import (
+    ExternalUserTurnStopStrategy,
+    TurnAnalyzerUserTurnStopStrategy,
+)
+from kairos.agent.acoustic import AcousticTracker
+from kairos.agent.decision_gate import SmartTurnDecisionGate
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 from pydantic import ValidationError
@@ -31,7 +40,7 @@ from kairos.agent.messages import PushToTalkMessage, PushToTalkState
 from kairos.agent.notify import DailyStateNotifier
 from kairos.agent.prosody import SessionTimingTracker
 from kairos.agent.session import AgentSession
-from kairos.agent.settings import AgentSettings, agent_settings
+from kairos.agent.settings import AgentSettings, TurnMode, agent_settings
 from kairos.agent.signals import TurnRecorder
 from kairos.agent.stt import build_stt_service
 from kairos.agent.turn_gate import TurnGate
@@ -125,6 +134,38 @@ def _user_aggregator_params(settings: AgentSettings) -> LLMUserAggregatorParams:
     )
 
 
+def _smart_turn_aggregator_params(
+    settings: AgentSettings,
+    stop_strategy: TurnAnalyzerUserTurnStopStrategy,
+) -> LLMUserAggregatorParams:
+    """Configure local VAD and Smart Turn while preserving Kairos's ceiling.
+
+    Args:
+        settings: Validated voice and silence settings.
+        stop_strategy: Shared strategy the decision gate can force at the
+            Kairos-owned silence ceiling.
+
+    Returns:
+        Aggregator parameters for hands-free turn taking.
+
+    Raises:
+        ValueError: If VAD settings are invalid.
+    """
+    return LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(
+            start=[MinWordsUserTurnStartStrategy(min_words=settings.interrupt_min_words)],
+            stop=[stop_strategy],
+        ),
+        vad_analyzer=SileroVADAnalyzer(
+            params=VADParams(
+                confidence=settings.vad_confidence,
+                stop_secs=settings.vad_stop_secs,
+            )
+        ),
+        user_turn_stop_timeout=settings.user_turn_stop_timeout_s,
+    )
+
+
 async def run_session(
     session: AgentSession,
     repo: Repository,
@@ -174,12 +215,14 @@ async def run_session(
     )
 
     timing = SessionTimingTracker()
+    acoustic = AcousticTracker()
     recorder = TurnRecorder(user_id=session.user_id, repo=repo)
     gate = TurnGate(
         timing=timing,
         events=recorder,
         notifier=DailyStateNotifier(transport),
         settings=agent,
+        acoustic=acoustic,
     )
     decision = DecisionProcessor(
         user_id=session.user_id,
@@ -191,25 +234,61 @@ async def run_session(
         corpus=corpus,
         reader_client=reader_client,
         model_slug=model_slug,
+        acoustic=acoustic,
     )
+    smart_stop_strategy = None
+    if agent.turn_mode is TurnMode.SMART_TURN:
+        smart_stop_strategy = TurnAnalyzerUserTurnStopStrategy(
+            turn_analyzer=LocalSmartTurnAnalyzerV3(
+                cpu_count=agent.smart_turn_cpu_count,
+                params=SmartTurnParams(
+                    stop_secs=agent.smart_turn_stop_secs,
+                    pre_speech_ms=agent.smart_turn_pre_speech_ms,
+                    max_duration_secs=agent.smart_turn_max_duration_secs,
+                ),
+            )
+        )
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
-        LLMContext(), user_params=_user_aggregator_params(agent)
+        LLMContext(),
+        user_params=(
+            _smart_turn_aggregator_params(agent, smart_stop_strategy)
+            if smart_stop_strategy is not None
+            else _user_aggregator_params(agent)
+        ),
     )
+    decision_gate = (
+        SmartTurnDecisionGate(
+            decision=decision,
+            acoustic=acoustic,
+            recorder=recorder,
+            stop_strategy=smart_stop_strategy,
+            settings=agent,
+        )
+        if smart_stop_strategy is not None
+        else None
+    )
+    main_llm = _build_llm(llm_settings)
 
-    pipeline = Pipeline(
+    processors = [
+        transport.input(),
+        gate,
+        acoustic,
+        build_stt_service(settings=agent, voice=keys),
+        decision,
+        user_aggregator,
+    ]
+    if decision_gate is not None:
+        processors.append(decision_gate)
+    processors.extend(
         [
-            transport.input(),
-            gate,
-            build_stt_service(settings=agent, voice=keys),
-            decision,
-            user_aggregator,
-            _build_llm(llm_settings),
+            main_llm,
             ResponseRecorder(recorder=recorder),
             _build_tts(settings=agent, keys=keys),
             transport.output(),
             assistant_aggregator,
         ]
     )
+    pipeline = Pipeline(processors)
     worker = PipelineWorker(
         pipeline,
         params=PipelineParams(
@@ -234,6 +313,8 @@ async def run_session(
         Raises:
             Exception: Never; malformed client input is logged and ignored.
         """
+        if agent.turn_mode is not TurnMode.PUSH_TO_TALK:
+            return
         try:
             command = PushToTalkMessage.model_validate(message)
         except ValidationError:

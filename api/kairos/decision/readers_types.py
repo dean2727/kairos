@@ -74,6 +74,14 @@ class ProsodyTimings(BaseModel):
     response_latency_ms: float | None = None
     session_latency_median_ms: float | None = None
     session_latency_jitter_ms: float | None = None
+    turn_completion_confidence: float | None = None
+    completion_confidence_trend: float | None = None
+    incomplete_pause_count: int | None = None
+    longest_mid_turn_pause_ms: float | None = None
+    loudness_mean_dbfs: float | None = None
+    loudness_variance: float | None = None
+    terminal_loudness_slope: float | None = None
+    voiced_ratio: float | None = None
 
 
 class ReaderInput(BaseModel):

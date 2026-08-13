@@ -69,6 +69,7 @@ class TraceRow(Base):
     )
     session_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
     turn_index: Mapped[int] = mapped_column(Integer)
+    decision_kind: Mapped[str] = mapped_column(String(32), default="utterance")
     transcript: Mapped[str] = mapped_column(Text)
     raw_features: Mapped[dict] = mapped_column(JSONB, default=dict)
     calibrated_features: Mapped[dict] = mapped_column(JSONB, default=dict)

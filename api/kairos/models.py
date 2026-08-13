@@ -16,9 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 EMBEDDING_DIM = 384  # bge-small; fixed in the schema, see migration.
 
-# Canonical arm list (Phase 1 contract). Sensei corpus, gate, and bandit all
-# import this — never redefine it locally.
-ARMS = (
+# Canonical arm sets. Utterance and silence decisions must never sample from
+# each other's feasible set.
+SPEECH_ARMS = (
     "comply",
     "clarify",
     "socratic",
@@ -26,6 +26,8 @@ ARMS = (
     "push_back",
     "admit_ignorance",
 )
+SILENCE_ARMS = ("hold_silence", "give_space", "prompt_gently")
+ARMS = (*SPEECH_ARMS, *SILENCE_ARMS)
 
 
 def _utcnow() -> datetime:
@@ -54,6 +56,13 @@ class CommitmentStatus(StrEnum):
     KEPT = "kept"
     BROKEN = "broken"
     OPEN = "open"
+
+
+class DecisionKind(StrEnum):
+    """Which decision point produced a trace row."""
+
+    UTTERANCE = "utterance"
+    SILENCE_CHECKPOINT = "silence_checkpoint"
 
 
 class ChannelPrecision(BaseModel):
@@ -124,6 +133,7 @@ class Trace(BaseModel):
     user_id: uuid.UUID
     session_id: uuid.UUID
     turn_index: int
+    decision_kind: DecisionKind = DecisionKind.UTTERANCE
     transcript: str
     raw_features: dict[str, FeatureValue] = Field(default_factory=dict)
     calibrated_features: dict[str, FeatureValue] = Field(default_factory=dict)

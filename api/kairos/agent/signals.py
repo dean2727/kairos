@@ -22,6 +22,9 @@ DETECTOR_BARGE_IN = "barge_in"
 DETECTOR_REPHRASE = "rephrase"
 DETECTOR_COMPLETED = "response_completed"
 DETECTOR_FIRST_AUDIO = "first_audio_latency"
+DETECTOR_ENDPOINT_DECISION = "endpoint_decision"
+DETECTOR_SILENCE_RESUMED = "silence_resumed"
+DETECTOR_SILENCE_ABANDONED = "silence_abandoned"
 
 
 class TurnRecorder:
@@ -128,6 +131,58 @@ class TurnRecorder:
             RepositoryError: Never; see :meth:`_write`.
         """
         await self._write(DETECTOR_REPHRASE, {"similarity": similarity})
+
+    async def on_endpoint_decision(
+        self, *, source: str, silence_ms: float, completion_confidence: float | None
+    ) -> None:
+        """Record how an utterance boundary was reached.
+
+        Args:
+            source: ``model`` or ``ceiling``.
+            silence_ms: Trailing silence at the boundary.
+            completion_confidence: Smart Turn probability, if measured.
+
+        Raises:
+            RepositoryError: Never; see :meth:`_write`.
+        """
+        await self._write(
+            DETECTOR_ENDPOINT_DECISION,
+            {
+                "source": source,
+                "silence_ms": silence_ms,
+                "completion_confidence": completion_confidence,
+            },
+        )
+
+    async def on_silence_resumed(self, *, held_ms: float, checkpoint_count: int) -> None:
+        """Record that the user continued after Kairos held the floor open.
+
+        Args:
+            held_ms: Duration of the held silence.
+            checkpoint_count: Checkpoints reached before speech resumed.
+
+        Raises:
+            RepositoryError: Never; see :meth:`_write`.
+        """
+        await self._write(
+            DETECTOR_SILENCE_RESUMED,
+            {"held_ms": held_ms, "checkpoint_count": checkpoint_count},
+        )
+
+    async def on_silence_abandoned(self, *, held_ms: float, checkpoint_count: int) -> None:
+        """Record that the silence ceiling closed an unfinished turn.
+
+        Args:
+            held_ms: Duration of the held silence.
+            checkpoint_count: Checkpoints reached before the ceiling.
+
+        Raises:
+            RepositoryError: Never; see :meth:`_write`.
+        """
+        await self._write(
+            DETECTOR_SILENCE_ABANDONED,
+            {"held_ms": held_ms, "checkpoint_count": checkpoint_count},
+        )
 
     async def attach_response(self, text: str) -> None:
         """Attach the spoken response to the current trace row.

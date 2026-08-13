@@ -29,9 +29,10 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from kairos.agent.messages import TurnState
+from kairos.agent.acoustic import AcousticTracker
 from kairos.agent.notify import NullNotifier, TurnStateNotifier
 from kairos.agent.prosody import SessionTimingTracker
-from kairos.agent.settings import AgentSettings, agent_settings
+from kairos.agent.settings import AgentSettings, TurnMode, agent_settings
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,13 @@ class TurnSettledFrame(SystemFrame):
     """
 
     has_content: bool
+
+
+@dataclass
+class HoldingSilenceFrame(SystemFrame):
+    """Signal that Kairos deliberately chose not to speak."""
+
+    checkpoint: int
 
 
 class TurnEvents(Protocol):
@@ -101,6 +109,7 @@ class TurnGate(FrameProcessor):
         events: TurnEvents,
         notifier: TurnStateNotifier | None = None,
         settings: AgentSettings | None = None,
+        acoustic: AcousticTracker | None = None,
         **kwargs,
     ) -> None:
         """Create the gate.
@@ -122,11 +131,13 @@ class TurnGate(FrameProcessor):
         self._events = events
         self._notifier = notifier or NullNotifier()
         self._settings = settings or agent_settings()
+        self._acoustic = acoustic
         self._mic_open = False
         self._bot_speaking = False
         self._bot_started_at: float | None = None
         self._interrupted = False
         self._idle_watch: asyncio.Task | None = None
+        self._pending_settled_content: bool | None = None
 
     @property
     def mic_open(self) -> bool:
@@ -206,6 +217,8 @@ class TurnGate(FrameProcessor):
             logger.info("barge-in %.0fms into the bot's response", elapsed_ms or 0.0)
         self._mic_open = True
         self._timing.open_turn()
+        if self._acoustic is not None:
+            self._acoustic.open_turn()
         await self.push_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self.push_frame(UserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self._notifier.notify_state(TurnState.LISTENING)
@@ -221,6 +234,8 @@ class TurnGate(FrameProcessor):
             return
         self._mic_open = False
         self._timing.close_turn()
+        if self._acoustic is not None:
+            self._acoustic.close_turn()
         await self.push_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self.push_frame(UserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self._notifier.notify_state(TurnState.DECIDING)
@@ -245,7 +260,10 @@ class TurnGate(FrameProcessor):
             asyncio.CancelledError: If the pipeline is shutting down.
         """
         await self._stop_idle_watchdog()
-        if self._mic_open or self._bot_speaking:
+        if self._mic_open:
+            self._pending_settled_content = frame.has_content
+            return
+        if self._bot_speaking:
             return
         if frame.has_content:
             await self._notifier.notify_state(TurnState.RESPONDING)
@@ -288,6 +306,44 @@ class TurnGate(FrameProcessor):
         if isinstance(frame, TurnSettledFrame):
             await self._on_turn_settled(frame)
             return
+        if isinstance(frame, HoldingSilenceFrame):
+            await self._stop_idle_watchdog()
+            await self._notifier.notify_state(TurnState.HOLDING)
+            return
+
+        if self._settings.turn_mode is TurnMode.SMART_TURN:
+            if isinstance(frame, UserStartedSpeakingFrame) and not self._mic_open:
+                await self._stop_idle_watchdog()
+                if self._bot_speaking:
+                    elapsed_ms = (
+                        None
+                        if self._bot_started_at is None
+                        else (time.monotonic() - self._bot_started_at) * _MS_PER_S
+                    )
+                    self._interrupted = True
+                    await self._events.on_barge_in(elapsed_ms)
+                self._mic_open = True
+                self._timing.open_turn()
+                if self._acoustic is not None:
+                    self._acoustic.open_turn()
+                await self._notifier.notify_state(TurnState.LISTENING)
+            elif isinstance(frame, UserStoppedSpeakingFrame) and self._mic_open:
+                self._mic_open = False
+                self._timing.close_turn()
+                if self._acoustic is not None:
+                    self._acoustic.close_turn()
+                pending = self._pending_settled_content
+                self._pending_settled_content = None
+                if pending:
+                    await self._notifier.notify_state(TurnState.RESPONDING)
+                elif pending is False:
+                    await self._notifier.notify_state(TurnState.IDLE)
+                else:
+                    await self._notifier.notify_state(TurnState.DECIDING)
+                    await self._arm_idle_watchdog(
+                        self._settings.silent_turn_timeout_ms,
+                        "smart turn closed but never settled",
+                    )
 
         if isinstance(frame, BotStartedSpeakingFrame) and not self._bot_speaking:
             await self._stop_idle_watchdog()
