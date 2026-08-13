@@ -195,6 +195,7 @@ class DecisionProcessor(FrameProcessor):
         text = frame.text.strip()
         if text:
             self._pending_parts.append(text)
+            self._latest_interim = ""
         if self._held_stop is not None:
             # A late final arrived while the stop was held — wait again so it joins.
             held_frame, held_direction = self._held_stop
@@ -268,6 +269,19 @@ class DecisionProcessor(FrameProcessor):
             TypeError: If a pending part is not a string.
         """
         return " ".join(part for part in self._pending_parts if part)
+
+    def _partial_transcript(self) -> str:
+        """Combine finalized segments with the current interim segment.
+
+        Returns:
+            Best available transcript for a still-open turn.
+
+        Raises:
+            TypeError: If a stored segment is not text.
+        """
+        return " ".join(
+            part for part in (*self._pending_parts, self._latest_interim) if part.strip()
+        )
 
     def _reader_input(
         self, transcript: str, rephrase_rate: float, memory: TurnMemory
@@ -454,7 +468,7 @@ class DecisionProcessor(FrameProcessor):
         Raises:
             asyncio.CancelledError: If the pipeline is shutting down.
         """
-        transcript = self._latest_interim.strip()
+        transcript = self._partial_transcript()
         previous = "" if self._speculation is None else self._speculation.transcript
         delta = len(normalize_words(transcript)) - len(normalize_words(previous))
         if not transcript or delta < self._settings.speculative_min_word_delta:
@@ -606,7 +620,7 @@ class DecisionProcessor(FrameProcessor):
         Raises:
             asyncio.CancelledError: If the pipeline is shutting down.
         """
-        transcript = (self._latest_interim or self._joined_transcript()).strip()
+        transcript = self._partial_transcript()
         if not transcript:
             return None
         try:

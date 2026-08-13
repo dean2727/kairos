@@ -25,7 +25,7 @@ export type TurnAction =
   | { kind: "connected" }
   | { kind: "agent"; state: TurnState }
   | { kind: "muted" }
-  | { kind: "unmuted" }
+  | { kind: "unmuted"; state: TurnState }
   | { kind: "left" }
   | { kind: "failed"; message: string };
 
@@ -58,7 +58,7 @@ export function turnReducer(state: TurnMachineState, action: TurnAction): TurnMa
     case "muted":
       return isConnected(state) ? { phase: "muted", message: null } : state;
     case "unmuted":
-      return state.phase === "muted" ? { phase: "idle", message: null } : state;
+      return state.phase === "muted" ? { phase: action.state, message: null } : state;
     case "agent":
       if (!isConnected(state)) return state;
       if (state.phase === "muted") return state;

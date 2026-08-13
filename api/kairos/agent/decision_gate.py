@@ -13,6 +13,7 @@ from pipecat.frames.frames import (
     MetricsFrame,
     TTSSpeakFrame,
     UserStartedSpeakingFrame,
+    VADUserStartedSpeakingFrame,
 )
 from pipecat.metrics.metrics import TurnMetricsData
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
@@ -85,6 +86,9 @@ class SmartTurnDecisionGate(FrameProcessor):
         self._silence_task: asyncio.Task | None = None
         self._silence_started_at: float | None = None
         self._checkpoint_count = 0
+        self._boundary_source = "model"
+        self._boundary_silence_ms = 0.0
+        self._boundary_confidence: float | None = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         """Observe turn metrics, gate context, and forward all other frames.
@@ -99,12 +103,19 @@ class SmartTurnDecisionGate(FrameProcessor):
         await super().process_frame(frame, direction)
         if isinstance(frame, MetricsFrame):
             await self._observe_turn_metrics(frame)
+        elif isinstance(frame, VADUserStartedSpeakingFrame):
+            await self._on_speech_resumed()
         elif isinstance(frame, UserStartedSpeakingFrame):
             await self._on_speech_resumed()
         elif isinstance(frame, LLMContextFrame) and direction is FrameDirection.DOWNSTREAM:
             await self._stop_silence_loop()
             decision = await self._decision.prepare_context()
             if decision is not None:
+                await self._recorder.on_endpoint_decision(
+                    source=self._boundary_source,
+                    silence_ms=self._boundary_silence_ms,
+                    completion_confidence=self._boundary_confidence,
+                )
                 await self.push_frame(
                     LLMUpdateSettingsFrame(
                         delta=LLMSettings(system_instruction=decision.system_prompt)
@@ -131,7 +142,10 @@ class SmartTurnDecisionGate(FrameProcessor):
                 probability=metric.probability,
                 is_complete=metric.is_complete,
             )
+            self._boundary_confidence = metric.probability
             if metric.is_complete:
+                self._boundary_source = "model"
+                self._boundary_silence_ms = self._elapsed_silence_ms()
                 await self._stop_silence_loop()
             else:
                 await self._decision.refresh_speculation()
@@ -168,7 +182,10 @@ class SmartTurnDecisionGate(FrameProcessor):
                 self._checkpoint_count += 1
                 arm = "hold_silence" if decision is None else decision.chosen_arm
                 await self.push_frame(
-                    HoldingSilenceFrame(checkpoint=self._checkpoint_count),
+                    HoldingSilenceFrame(
+                        checkpoint=self._checkpoint_count,
+                        spoken=arm != "hold_silence",
+                    ),
                     FrameDirection.UPSTREAM,
                 )
                 if arm != "hold_silence":
@@ -182,6 +199,11 @@ class SmartTurnDecisionGate(FrameProcessor):
                 held_ms=self._elapsed_silence_ms(),
                 checkpoint_count=self._checkpoint_count,
             )
+            self._boundary_source = "ceiling"
+            self._boundary_silence_ms = self._elapsed_silence_ms()
+            # Context gating during trigger_user_turn_stopped must not cancel
+            # the task that is still finalizing the controller's turn.
+            self._silence_task = None
             await self._stop_strategy.trigger_user_turn_stopped()
         except asyncio.CancelledError:
             raise

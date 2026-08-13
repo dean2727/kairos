@@ -69,6 +69,22 @@ class AcousticTracker(FrameProcessor):
         """
         self._open = False
 
+    def pause_turn(self) -> None:
+        """Pause waveform accumulation during detected silence.
+
+        Raises:
+            RuntimeError: Never.
+        """
+        self._open = False
+
+    def resume_turn(self) -> None:
+        """Resume the same turn without resetting accumulated measurements.
+
+        Raises:
+            RuntimeError: Never.
+        """
+        self._open = True
+
     def observe_turn_prediction(
         self, *, probability: float, is_complete: bool, silence_ms: float | None = None
     ) -> None:

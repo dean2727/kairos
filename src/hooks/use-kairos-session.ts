@@ -60,6 +60,7 @@ export function useKairosSession(): KairosSession {
   const callRef = useRef<DailyCall | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [muted, setMuted] = useState(false);
+  const latestAgentState = useRef<TurnState>("idle");
 
   const teardown = useCallback(async () => {
     const call = callRef.current;
@@ -90,6 +91,7 @@ export function useKairosSession(): KairosSession {
 
       call.on("app-message", (event?: DailyEventObjectAppMessage) => {
         if (event && isAgentStateMessage(event.data)) {
+          latestAgentState.current = event.data.state;
           dispatch({ kind: "agent", state: event.data.state });
         }
       });
@@ -132,7 +134,11 @@ export function useKairosSession(): KairosSession {
     try {
       await call.setLocalAudio(!next);
       setMuted(next);
-      dispatch({ kind: next ? "muted" : "unmuted" });
+      dispatch(
+        next
+          ? { kind: "muted" }
+          : { kind: "unmuted", state: latestAgentState.current },
+      );
     } catch (cause) {
       const message =
         cause instanceof Error ? cause.message : "Could not change the microphone.";
