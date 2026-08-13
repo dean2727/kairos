@@ -103,9 +103,7 @@ class SmartTurnDecisionGate(FrameProcessor):
         await super().process_frame(frame, direction)
         if isinstance(frame, MetricsFrame):
             await self._observe_turn_metrics(frame)
-        elif isinstance(frame, VADUserStartedSpeakingFrame):
-            await self._on_speech_resumed()
-        elif isinstance(frame, UserStartedSpeakingFrame):
+        elif isinstance(frame, VADUserStartedSpeakingFrame | UserStartedSpeakingFrame):
             await self._on_speech_resumed()
         elif isinstance(frame, LLMContextFrame) and direction is FrameDirection.DOWNSTREAM:
             await self._stop_silence_loop()
