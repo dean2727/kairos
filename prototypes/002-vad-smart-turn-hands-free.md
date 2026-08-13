@@ -9,7 +9,7 @@ interaction_model: "open mic, VAD plus smart-turn endpointing, with mute and bar
 transport: "Daily WebRTC (unchanged)"
 orchestrator: "Pipecat PipelineWorker (unchanged)"
 asr: "Deepgram nova-3-general (unchanged)"
-response_model: "OpenRouter model selected by KAIROS_MODEL_MAIN (unchanged)"
+response_model: "OpenRouter model selected by MODEL_MAIN (unchanged)"
 tts: "ElevenLabs eleven_flash_v2_5 (unchanged)"
 memory: "Postgres + pgvector, session-cached MemoryStore (unchanged)"
 ---
@@ -56,7 +56,7 @@ and the model change can be judged independently.
 | --- | --- | --- |
 | Operating a control is not conversation; the user should just talk. | `SileroVADAnalyzer` on `LLMUserAggregatorParams`, `VADUserTurnStartStrategy` plus `TranscriptionUserTurnStartStrategy` as fallback for soft speech. | Hands-free. Endpointing ambiguity moves from the user back to the system, which is the whole risk surface of this prototype. |
 | A pause to gather a thought must not be read as the end of a turn. | `TurnAnalyzerUserTurnStopStrategy` with `LocalSmartTurnAnalyzerV3`: an ML model judges completion from intonation and linguistic cues, not silence alone. | This is the core bet. Failure mode is Kairos answering a half-finished thought, which is exactly the interruption the constitution is meant to avoid. |
-| When the model is unsure, the system still has to do something. | Smart Turn falls back to completing the turn after `SmartTurnParams.stop_secs` of continued silence. Exposed as `KAIROS_SMART_TURN_STOP_SECS`. | This is the tunable patience dial. Too low cuts people off; too high makes Kairos feel slow and unsure. |
+| When the model is unsure, the system still has to do something. | Smart Turn falls back to completing the turn after `SmartTurnParams.stop_secs` of continued silence. Exposed as `SMART_TURN_STOP_SECS`. | This is the tunable patience dial. Too low cuts people off; too high makes Kairos feel slow and unsure. |
 | Patience is person-specific: some people pause mid-sentence constantly. | Not learned in this prototype. Instead, log the evidence needed to learn it later: which mechanism ended each turn, how long the fallback waited, and whether the user resumed immediately afterwards. | Avoids fitting a per-user parameter on noise. Personalization becomes a later change with data behind it. |
 | An open mic is a real privacy change from 001, where Kairos heard nothing until invited. | The talk button becomes a mute toggle; muted is a visible, persistent state, not a momentary one. Local audio is genuinely disabled, not merely ignored server-side. | Honest privacy story, but the default posture inverts. The UI must make "I am hearing you" unmistakable. |
 | Backchannels ("mhmm", "yeah", "right") should not interrupt Kairos mid-sentence. | `MinWordsUserTurnStartStrategy(min_words=…)` as the interruption gate: the word threshold applies only while the bot is speaking, so a single word still starts a turn when the bot is silent. | Without this, every backchannel becomes a false `barge_in` signal — and `barge_in` is a friction signal the bandit learns from, so the damage is to learning, not just UX. |
@@ -98,16 +98,16 @@ the invariant — not the mechanism — is what the acceptance check tests.
 sequenceDiagram
     autonumber
     participant U as User
-    participant UI as Browser (mute control, useKairosSession)
+    participant UI as Browser
     participant D as Daily WebRTC
-    participant TG as TurnGate (state, barge-in, notifications)
-    participant ASR as Deepgram ASR (KairosDeepgramSTTService)
-    participant AGG as User aggregator (VAD, smart turn, context)
-    participant DP as DecisionProcessor (speculation and gate)
+    participant TG as TurnGate
+    participant ASR as Deepgram ASR
+    participant AGG as User aggregator
+    participant DP as DecisionProcessor
     participant MEM as MemoryStore
-    participant DEC as Kairos decider (readers, gate, bandit, playbook)
-    participant LLM as OpenRouterLLMService
-    participant TTS as ElevenLabsTTSService
+    participant DEC as Kairos decider
+    participant LLM as OpenRouter LLM
+    participant TTS as ElevenLabs TTS
 
     Note over UI,D: Mic is open for the session unless muted
 
@@ -115,15 +115,15 @@ sequenceDiagram
     D->>AGG: audio frames
     AGG->>AGG: Silero VAD detects speech onset
     AGG-->>TG: UserStartedSpeakingFrame
-    TG-->>UI: kairos.state = listening
+    TG-->>UI: kairos.state listening
 
     loop Streaming speech
         D->>ASR: audio frames
         ASR-->>DP: InterimTranscriptionFrame
         opt At least 4 words and no speculation in flight
-            DP->>MEM: load once if needed, then for_turn(interim)
+            DP->>MEM: load once if needed, then for_turn interim
             MEM-->>DP: TurnMemory
-            DP->>DEC: speculative decide(persist = false)
+            DP->>DEC: speculative decide, persist false
             DEC-->>DP: Decision and compiled system prompt
         end
     end
@@ -138,43 +138,43 @@ sequenceDiagram
         AGG->>AGG: keep waiting, finalize only if silence exceeds SmartTurnParams.stop_secs
     end
 
-    ASR-->>DP: final TranscriptionFrame(s)
+    ASR-->>DP: final TranscriptionFrame
     AGG-->>TG: UserStoppedSpeakingFrame
-    TG-->>UI: kairos.state = deciding
+    TG-->>UI: kairos.state deciding
     AGG->>DP: context frame that would trigger inference
     Note over DP: Hold it, generation must not start yet
 
     alt Final transcript materially matches speculation
         DP->>DP: Reuse speculative Decision
     else No speculation or transcript changed
-        DP->>MEM: for_turn(final transcript)
+        DP->>MEM: for_turn final transcript
         MEM-->>DP: TurnMemory
-        DP->>DEC: decide(persist = false)
+        DP->>DEC: decide, persist false
         DEC-->>DP: Decision and compiled system prompt
     end
 
     DP->>DP: Persist trace and record the endpoint_decision signal
-    DP->>LLM: LLMUpdateSettingsFrame(system instruction)
-    DP->>TG: TurnSettledFrame(has_content = true)
-    TG-->>UI: kairos.state = responding
+    DP->>LLM: LLMUpdateSettingsFrame with system instruction
+    DP->>TG: TurnSettledFrame has_content true
+    TG-->>UI: kairos.state responding
     DP->>LLM: Release held context frame
     LLM-->>TTS: streamed response text
     TTS-->>D: 24 kHz audio
-    TG-->>UI: kairos.state = speaking
+    TG-->>UI: kairos.state speaking
     D-->>UI: remote audio track
     UI-->>U: Play response
 
     alt User talks over Kairos and passes the word gate
         AGG->>AGG: start strategy emits interruption
         AGG-->>TG: UserStartedSpeakingFrame
-        TG->>TG: broadcast_interruption() and record barge_in
-        TG-->>UI: kairos.state = listening
+        TG->>TG: broadcast_interruption and record barge_in
+        TG-->>UI: kairos.state listening
     else User backchannels below the word gate
         AGG->>AGG: no turn start and no interruption
         Note over TG: No barge_in signal is recorded
     else Response completes
         TG->>TG: record response_completed
-        TG-->>UI: kairos.state = idle
+        TG-->>UI: kairos.state idle
     end
 ```
 
@@ -188,25 +188,25 @@ state rather than the implicit resting posture of 001.
 ```mermaid
 stateDiagram-v2
     [*] --> Offline
-    Offline --> Connecting: connect() / POST sessions / Daily join
-    Connecting --> Idle: joined; mic live
+    Offline --> Connecting: connect, POST sessions, Daily join
+    Connecting --> Idle: joined, mic live
     Connecting --> Error: session, permission, or Daily failure
-    Error --> Connecting: user retries connect()
+    Error --> Connecting: user retries connect
 
-    Idle --> Muted: user mutes / setLocalAudio(false)
+    Idle --> Muted: user mutes, setLocalAudio false
     Muted --> Idle: user unmutes
 
     Idle --> Listening: VAD speech onset
     Listening --> Idle: speech ended with no transcript
     Listening --> Deciding: smart turn complete, or fallback stop_secs elapsed
-    Deciding --> Responding: TurnSettledFrame(has_content = true)
+    Deciding --> Responding: TurnSettledFrame has_content true
     Deciding --> Idle: empty transcript or silent-turn watchdog
-    Responding --> Speaking: BotStartedSpeakingFrame / first audio
+    Responding --> Speaking: BotStartedSpeakingFrame, first audio
     Responding --> Idle: first-audio watchdog expires
     Speaking --> Idle: BotStoppedSpeakingFrame
-    Speaking --> Listening: user speech passes the word gate / record barge_in
-    Deciding --> Listening: user resumes speaking / begin newer turn
-    Responding --> Listening: user resumes speaking / begin newer turn
+    Speaking --> Listening: user speech passes the word gate, record barge_in
+    Deciding --> Listening: user resumes speaking, begin newer turn
+    Responding --> Listening: user resumes speaking, begin newer turn
 
     Idle --> Offline: disconnect or client leaves
     Listening --> Offline: disconnect or client leaves
@@ -214,17 +214,8 @@ stateDiagram-v2
     Responding --> Offline: disconnect or client leaves
     Speaking --> Offline: disconnect or client leaves
 
-    note right of Listening
-        Smart Turn may classify incomplete.
-        The turn stays open through the pause.
-        Speculative reads continue.
-    end note
-
-    note right of Deciding
-        The inference trigger is held here.
-        Reuse speculation, or re-read,
-        then install the playbook.
-    end note
+    note right of Listening: Smart Turn may classify incomplete, the turn stays open through the pause, speculative reads continue
+    note right of Deciding: inference trigger is held here, reuse speculation or re-read, then install the playbook
 ```
 
 ## The three timers, and which one is the dial
@@ -235,8 +226,8 @@ are three, and they do different jobs.
 | Timer | Job | Default | Tune it? |
 | --- | --- | ---: | --- |
 | `VADParams.stop_secs` | Low-level "the audio went quiet" threshold feeding the turn analyzer | 0.2 s | No. Smart Turn v3 is trained against short VAD windows, and changing it invalidates the built-in STT p99 fallback timings. |
-| `SmartTurnParams.stop_secs` | How long to keep waiting after the model says *incomplete* before ending the turn anyway | Model default | **Yes. This is the patience dial**, exposed as `KAIROS_SMART_TURN_STOP_SECS`. |
-| `KAIROS_TURN_STOP_AGGREGATION_MS` | How long `DecisionProcessor` collects late Deepgram finals before settling | 250 ms | Keep. Orthogonal to endpointing; it protects the transcript, not the boundary. |
+| `SmartTurnParams.stop_secs` | How long to keep waiting after the model says *incomplete* before ending the turn anyway | Model default | **Yes. This is the patience dial**, exposed as `SMART_TURN_STOP_SECS`. |
+| `TURN_STOP_AGGREGATION_MS` | How long `DecisionProcessor` collects late Deepgram finals before settling | 250 ms | Keep. Orthogonal to endpointing; it protects the transcript, not the boundary. |
 
 A fourth value, the aggregator's `user_turn_stop_timeout` (default 5 s), is a
 backstop for a turn that never finalizes at all, not part of normal timing.
@@ -275,17 +266,17 @@ that implements them, not in this document.
 
 | Variable | Purpose | Proposed default |
 | --- | --- | --- |
-| `KAIROS_TURN_MODE` | `push_to_talk` or `smart_turn`; keeps 001 runnable as the control condition | `smart_turn` |
-| `KAIROS_VAD_STOP_SECS` | Silero silence threshold; exposed for experiments, expected to stay put | 0.2 |
-| `KAIROS_VAD_CONFIDENCE` | Silero speech-probability threshold | Library default |
-| `KAIROS_SMART_TURN_STOP_SECS` | Fallback patience after an incomplete classification | Library default |
-| `KAIROS_SMART_TURN_PRE_SPEECH_MS` | Audio retained before detected speech onset | Library default |
-| `KAIROS_SMART_TURN_MAX_DURATION_SECS` | Rolling-window cap for long utterances | Library default |
-| `KAIROS_INTERRUPT_MIN_WORDS` | Words required to interrupt while the bot is speaking | 3 |
-| `KAIROS_USER_TURN_STOP_TIMEOUT_S` | Aggregator backstop for a turn that never finalizes | 5.0 |
-| `KAIROS_RESUME_AFTER_CLOSE_MS` | Window in which resumed speech counts as a premature cut | 1500 |
+| `TURN_MODE` | `push_to_talk` or `smart_turn`; keeps 001 runnable as the control condition | `smart_turn` |
+| `VAD_STOP_SECS` | Silero silence threshold; exposed for experiments, expected to stay put | 0.2 |
+| `VAD_CONFIDENCE` | Silero speech-probability threshold | Library default |
+| `SMART_TURN_STOP_SECS` | Fallback patience after an incomplete classification | Library default |
+| `SMART_TURN_PRE_SPEECH_MS` | Audio retained before detected speech onset | Library default |
+| `SMART_TURN_MAX_DURATION_SECS` | Rolling-window cap for long utterances | Library default |
+| `INTERRUPT_MIN_WORDS` | Words required to interrupt while the bot is speaking | 3 |
+| `USER_TURN_STOP_TIMEOUT_S` | Aggregator backstop for a turn that never finalizes | 5.0 |
+| `RESUME_AFTER_CLOSE_MS` | Window in which resumed speech counts as a premature cut | 1500 |
 
-Deprecated by this prototype when `KAIROS_TURN_MODE=smart_turn`: the
+Deprecated by this prototype when `TURN_MODE=smart_turn`: the
 `kairos.ptt` app message and the browser's `MIC_CLOSE_DELAY_MS` tail, both of
 which exist only to protect an explicitly closed mic.
 
@@ -298,7 +289,7 @@ which exist only to protect an explicitly closed mic.
 | `TurnGate` | Stops synthesizing turn frames and stops handling press/release. Retains bot-speaking tracking, barge-in recording, first-audio timing, watchdogs, and client notifications |
 | `SessionTimingTracker` | `open_turn()` / `close_turn()` driven by VAD onset and turn end rather than button edges |
 | `TurnRecorder` | Adds `on_endpoint_decision` and `on_user_resumed_after_close` |
-| `pipeline.py` | Drops the `on_app_message` push-to-talk handler in smart-turn mode; branches pipeline construction on `KAIROS_TURN_MODE` |
+| `pipeline.py` | Drops the `on_app_message` push-to-talk handler in smart-turn mode; branches pipeline construction on `TURN_MODE` |
 | `AgentSettings` | Adds the variables above |
 | `useKairosSession` | Mic stays live after join; talk toggle becomes mute; `kairos.ptt` and the mic-close timer removed |
 | `turn-machine.ts` | Drops `talk-start` / `talk-end`; the agent becomes the sole authority on conversational phase; adds a muted phase |
@@ -316,7 +307,7 @@ end-of-turn detection stops being free.
 | Step | Target | Expected under 002 | Notes |
 | --- | ---: | ---: | --- |
 | End-of-turn detection | <300 ms | 200 ms VAD silence, plus smart-turn inference, plus transcript wait | Documented as sub-100 ms CPU inference for Smart Turn v3. The transcript wait is usually the largest and most variable term, and it is the STT provider's latency, not ours. To be measured, not assumed. |
-| Fallback path (incomplete classification) | n/a | `KAIROS_SMART_TURN_STOP_SECS` on top of the above | Deliberate patience, not a regression. Must be reported separately or it will contaminate the p95. |
+| Fallback path (incomplete classification) | n/a | `SMART_TURN_STOP_SECS` on top of the above | Deliberate patience, not a regression. Must be reported separately or it will contaminate the p95. |
 | Memory retrieval | <150 ms | Unchanged from 001; still not instrumented | Should be instrumented in this prototype, since endpointing latency now competes for the same budget. |
 | LLM response start (TTFB) | <400 ms | Unchanged | Still cannot start before the playbook is installed; a discarded speculation still risks the 2,000 ms reader timeout. |
 | TTS first audio | <200 ms | Unchanged | ElevenLabs starts on the first sentence. |
@@ -363,7 +354,7 @@ version rather than assume:
   would materially reduce end-of-turn latency.
 - Whether `LocalSmartTurnAnalyzerV3` inference is fast enough on the deployed
   container to stay off the critical path, and whether it needs its own budget
-  warning like `KAIROS_FIRST_AUDIO_BUDGET_MS`.
+  warning like `FIRST_AUDIO_BUDGET_MS`.
 
 ## Deliberately out of scope
 

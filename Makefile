@@ -6,7 +6,7 @@
 # it only exports on the next prompt.
 
 api:
-	cd api && PYTHONPATH=$$PWD KAIROS_LOG_LEVEL=DEBUG KAIROS_LOG_FILE=logs/kairos.log \
+	cd api && PYTHONPATH=$$PWD LOG_LEVEL=DEBUG LOG_FILE=logs/kairos.log \
 		uv run uvicorn kairos.service.app:app --reload --reload-dir kairos --port 8000
 
 web:
@@ -23,7 +23,7 @@ digest:
 
 # Railway deploys upload the working tree (not git HEAD), so commit first if you
 # want the deployed image to match a revision. api/ carries alembic upgrade head
-# as a pre-deploy step; web/ bakes NEXT_PUBLIC_KAIROS_API_URL at build time.
+# as a pre-deploy step; web/ bakes NEXT_PUBLIC_API_URL at build time.
 
 deploy-api:
 	railway up ./api --path-as-root --service api --ci -m "$(m)"

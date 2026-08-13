@@ -11,7 +11,7 @@ const nextConfig: NextConfig = {
   // from loadEnvConfig above — pin the browser-facing ones explicitly.
   env: {
     NEXT_PUBLIC_GOOGLE_CLIENT_ID: process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? "",
-    NEXT_PUBLIC_KAIROS_API_URL: process.env.NEXT_PUBLIC_KAIROS_API_URL ?? "",
+    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL ?? "",
   },
   // Slim runtime image for Railway (see src/Dockerfile).
   output: "standalone",

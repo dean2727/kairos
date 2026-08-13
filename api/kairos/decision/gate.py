@@ -48,7 +48,7 @@ class GateSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
 
     high_stakes_threshold: float = Field(
-        _DEFAULT_HIGH_STAKES_THRESHOLD, validation_alias="KAIROS_HIGH_STAKES_THRESHOLD"
+        _DEFAULT_HIGH_STAKES_THRESHOLD, validation_alias="HIGH_STAKES_THRESHOLD"
     )
 
 

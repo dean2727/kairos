@@ -42,15 +42,15 @@ class OpenRouterSettings(BaseSettings):
 
     api_key: SecretStr = Field(validation_alias="OPENROUTER_API_KEY")
     base_url: str = Field("https://openrouter.ai/api/v1", validation_alias="OPENROUTER_BASE_URL")
-    model_reader: str = Field(validation_alias="KAIROS_MODEL_READER")
-    model_main: str = Field(validation_alias="KAIROS_MODEL_MAIN")
-    model_judge: str = Field(validation_alias="KAIROS_MODEL_JUDGE")
-    reader_temperature: float = Field(0.7, validation_alias="KAIROS_READER_TEMPERATURE")
-    main_temperature: float = Field(0.6, validation_alias="KAIROS_MAIN_TEMPERATURE")
-    judge_temperature: float = Field(0.0, validation_alias="KAIROS_JUDGE_TEMPERATURE")
-    reader_max_tokens: int = Field(256, validation_alias="KAIROS_READER_MAX_TOKENS")
-    main_max_tokens: int = Field(1024, validation_alias="KAIROS_MAIN_MAX_TOKENS")
-    judge_max_tokens: int = Field(1024, validation_alias="KAIROS_JUDGE_MAX_TOKENS")
+    model_reader: str = Field(validation_alias="MODEL_READER")
+    model_main: str = Field(validation_alias="MODEL_MAIN")
+    model_judge: str = Field(validation_alias="MODEL_JUDGE")
+    reader_temperature: float = Field(0.7, validation_alias="READER_TEMPERATURE")
+    main_temperature: float = Field(0.6, validation_alias="MAIN_TEMPERATURE")
+    judge_temperature: float = Field(0.0, validation_alias="JUDGE_TEMPERATURE")
+    reader_max_tokens: int = Field(256, validation_alias="READER_MAX_TOKENS")
+    main_max_tokens: int = Field(1024, validation_alias="MAIN_MAX_TOKENS")
+    judge_max_tokens: int = Field(1024, validation_alias="JUDGE_MAX_TOKENS")
 
 
 class VoiceSettings(BaseSettings):
@@ -69,9 +69,9 @@ class BanditSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
 
-    reader_timeout_ms: int = Field(2000, validation_alias="KAIROS_READER_TIMEOUT_MS")
-    gamma_default: float = Field(0.3, validation_alias="KAIROS_GAMMA_DEFAULT")
-    exploration_floor: float = Field(0.02, validation_alias="KAIROS_EXPLORATION_FLOOR")
+    reader_timeout_ms: int = Field(2000, validation_alias="READER_TIMEOUT_MS")
+    gamma_default: float = Field(0.3, validation_alias="GAMMA_DEFAULT")
+    exploration_floor: float = Field(0.02, validation_alias="EXPLORATION_FLOOR")
 
 
 class ObservabilitySettings(BaseSettings):
@@ -87,8 +87,8 @@ class LoggingSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
 
-    log_level: str | None = Field(None, validation_alias="KAIROS_LOG_LEVEL")
-    log_file: Path | None = Field(None, validation_alias="KAIROS_LOG_FILE")
+    log_level: str | None = Field(None, validation_alias="LOG_LEVEL")
+    log_file: Path | None = Field(None, validation_alias="LOG_FILE")
 
     @field_validator("log_level", "log_file", mode="before")
     @classmethod
@@ -135,7 +135,7 @@ def openrouter_settings() -> OpenRouterSettings:
 
     Raises:
         ConfigError: If required variables (``OPENROUTER_API_KEY``,
-            ``KAIROS_MODEL_*``) are missing or malformed.
+            ``MODEL_*``) are missing or malformed.
     """
     try:
         return OpenRouterSettings()
@@ -187,7 +187,7 @@ def logging_settings() -> LoggingSettings:
         Validated logging settings (all fields have defaults).
 
     Raises:
-        ConfigError: If ``KAIROS_LOG_FILE`` is not a usable path.
+        ConfigError: If ``LOG_FILE`` is not a usable path.
     """
     try:
         return LoggingSettings()

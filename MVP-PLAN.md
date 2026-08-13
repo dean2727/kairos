@@ -667,17 +667,17 @@ Vercel or Railway for `src/`. Secrets only in service envs.
 ```
 OPENROUTER_API_KEY=
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
-KAIROS_MODEL_READER=          # cheap/fast slug for readers
-KAIROS_MODEL_MAIN=            # main response slug
-KAIROS_MODEL_JUDGE=           # frontier slug for the night judge
+MODEL_READER=          # cheap/fast slug for readers
+MODEL_MAIN=            # main response slug
+MODEL_JUDGE=           # frontier slug for the night judge
 DAILY_API_KEY=
 DEEPGRAM_API_KEY=
 ELEVENLABS_API_KEY=
 ELEVENLABS_VOICE_ID=
 DATABASE_URL=                 # Postgres + pgvector
 BRAINTRUST_API_KEY=
-KAIROS_READER_TIMEOUT_MS=2000
-KAIROS_GAMMA_DEFAULT=0.3
+READER_TIMEOUT_MS=2000
+GAMMA_DEFAULT=0.3
 ```
 
 ## Standing design rules (from Research/, enforced throughout)

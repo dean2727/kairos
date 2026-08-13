@@ -706,7 +706,7 @@ async def check_silent_turn() -> None:
     user = User()
     await repo.add_user(user)
     notifier = RecordingNotifier()
-    settings = AgentSettings(KAIROS_SILENT_TURN_TIMEOUT_MS=100)
+    settings = AgentSettings(SILENT_TURN_TIMEOUT_MS=100)
     gate = TurnGate(
         timing=SessionTimingTracker(),
         events=TurnRecorder(user_id=user.id, repo=repo),
@@ -781,7 +781,7 @@ async def check_decision_wiring() -> None:
 
     # Aggregation window is what debounces multiple finals into one settle; keep
     # it short so this script stays a unit check rather than a wait.
-    settings = AgentSettings(KAIROS_TURN_STOP_AGGREGATION_MS=50)
+    settings = AgentSettings(TURN_STOP_AGGREGATION_MS=50)
     repo = FakeRepository()
     await repo.add_user(user)
     client = MockReaderClient()

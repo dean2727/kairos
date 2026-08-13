@@ -64,10 +64,10 @@ class AuthSettings(BaseSettings):
     # min_length catches the common failure: the key is present in .env but blank,
     # which would otherwise boot a service that can never verify anything.
     google_client_id: str = Field(min_length=1, validation_alias="GOOGLE_CLIENT_ID")
-    jwt_secret: SecretStr = Field(min_length=32, validation_alias="KAIROS_JWT_SECRET")
-    jwt_ttl_days: int = Field(30, validation_alias="KAIROS_JWT_TTL_DAYS")
-    jwt_algorithm: str = Field("HS256", validation_alias="KAIROS_JWT_ALGORITHM")
-    jwt_issuer: str = Field("kairos", validation_alias="KAIROS_JWT_ISSUER")
+    jwt_secret: SecretStr = Field(min_length=32, validation_alias="JWT_SECRET")
+    jwt_ttl_days: int = Field(30, validation_alias="JWT_TTL_DAYS")
+    jwt_algorithm: str = Field("HS256", validation_alias="JWT_ALGORITHM")
+    jwt_issuer: str = Field("kairos", validation_alias="JWT_ISSUER")
 
 
 @lru_cache
@@ -78,7 +78,7 @@ def auth_settings() -> AuthSettings:
         Validated auth settings.
 
     Raises:
-        ConfigError: If ``GOOGLE_CLIENT_ID`` or ``KAIROS_JWT_SECRET`` is
+        ConfigError: If ``GOOGLE_CLIENT_ID`` or ``JWT_SECRET`` is
             missing or malformed.
     """
     try:

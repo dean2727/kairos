@@ -64,32 +64,32 @@ class AgentSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
 
-    bot_name: str = Field("Kairos", validation_alias="KAIROS_BOT_NAME")
-    deepgram_model: str = Field("nova-3-general", validation_alias="KAIROS_DEEPGRAM_MODEL")
-    deepgram_language: str = Field("en-US", validation_alias="KAIROS_DEEPGRAM_LANGUAGE")
-    deepgram_filler_words: bool = Field(True, validation_alias="KAIROS_DEEPGRAM_FILLER_WORDS")
-    deepgram_smart_format: bool = Field(False, validation_alias="KAIROS_DEEPGRAM_SMART_FORMAT")
+    bot_name: str = Field("Kairos", validation_alias="BOT_NAME")
+    deepgram_model: str = Field("nova-3-general", validation_alias="DEEPGRAM_MODEL")
+    deepgram_language: str = Field("en-US", validation_alias="DEEPGRAM_LANGUAGE")
+    deepgram_filler_words: bool = Field(True, validation_alias="DEEPGRAM_FILLER_WORDS")
+    deepgram_smart_format: bool = Field(False, validation_alias="DEEPGRAM_SMART_FORMAT")
     deepgram_profanity_filter: bool = Field(
-        False, validation_alias="KAIROS_DEEPGRAM_PROFANITY_FILTER"
+        False, validation_alias="DEEPGRAM_PROFANITY_FILTER"
     )
-    elevenlabs_model: str = Field("eleven_flash_v2_5", validation_alias="KAIROS_ELEVENLABS_MODEL")
-    audio_in_sample_rate: int = Field(16000, validation_alias="KAIROS_AUDIO_IN_SAMPLE_RATE")
-    audio_out_sample_rate: int = Field(24000, validation_alias="KAIROS_AUDIO_OUT_SAMPLE_RATE")
-    turn_stop_aggregation_ms: int = Field(250, validation_alias="KAIROS_TURN_STOP_AGGREGATION_MS")
-    speculative_min_words: int = Field(4, validation_alias="KAIROS_SPECULATIVE_MIN_WORDS")
+    elevenlabs_model: str = Field("eleven_flash_v2_5", validation_alias="ELEVENLABS_MODEL")
+    audio_in_sample_rate: int = Field(16000, validation_alias="AUDIO_IN_SAMPLE_RATE")
+    audio_out_sample_rate: int = Field(24000, validation_alias="AUDIO_OUT_SAMPLE_RATE")
+    turn_stop_aggregation_ms: int = Field(250, validation_alias="TURN_STOP_AGGREGATION_MS")
+    speculative_min_words: int = Field(4, validation_alias="SPECULATIVE_MIN_WORDS")
     material_change_threshold: float = Field(
-        0.8, validation_alias="KAIROS_MATERIAL_CHANGE_THRESHOLD"
+        0.8, validation_alias="MATERIAL_CHANGE_THRESHOLD"
     )
     rephrase_similarity_threshold: float = Field(
-        0.8, validation_alias="KAIROS_REPHRASE_SIMILARITY_THRESHOLD"
+        0.8, validation_alias="REPHRASE_SIMILARITY_THRESHOLD"
     )
-    first_audio_budget_ms: int = Field(1200, validation_alias="KAIROS_FIRST_AUDIO_BUDGET_MS")
+    first_audio_budget_ms: int = Field(1200, validation_alias="FIRST_AUDIO_BUDGET_MS")
     first_audio_cold_start_extra_ms: int = Field(
-        6000, validation_alias="KAIROS_FIRST_AUDIO_COLD_START_EXTRA_MS"
+        6000, validation_alias="FIRST_AUDIO_COLD_START_EXTRA_MS"
     )
-    silent_turn_timeout_ms: int = Field(4000, validation_alias="KAIROS_SILENT_TURN_TIMEOUT_MS")
-    idle_timeout_s: int = Field(300, validation_alias="KAIROS_SESSION_IDLE_TIMEOUT_S")
-    greeting: str = Field("", validation_alias="KAIROS_GREETING")
+    silent_turn_timeout_ms: int = Field(4000, validation_alias="SILENT_TURN_TIMEOUT_MS")
+    idle_timeout_s: int = Field(300, validation_alias="SESSION_IDLE_TIMEOUT_S")
+    greeting: str = Field("", validation_alias="GREETING")
 
 
 @lru_cache

@@ -61,7 +61,7 @@ needs it to render the button:
 ```bash
 GOOGLE_CLIENT_ID=<client id>.apps.googleusercontent.com
 NEXT_PUBLIC_GOOGLE_CLIENT_ID=<the same value>
-KAIROS_JWT_SECRET=$(openssl rand -hex 32)   # already generated in .env
+JWT_SECRET=$(openssl rand -hex 32)   # already generated in .env
 ```
 
 While the consent screen is in *Testing*, only accounts listed under **Audience → Test users**
@@ -79,7 +79,7 @@ expected — that is a deliberately junk token being rejected and logged.
 
 How it works: Google Identity Services hands the browser an ID token, `POST /auth/google`
 verifies it against Google's public keys, upserts the user on Google's `sub`, and returns a
-Kairos JWT (`KAIROS_JWT_TTL_DAYS`, default 30). There is no refresh flow — when the token
+Kairos JWT (`JWT_TTL_DAYS`, default 30). There is no refresh flow — when the token
 expires you sign in again. Signing in never adopts a pre-SSO anonymous row, so old local
 history stays orphaned.
 
@@ -270,13 +270,13 @@ showing; click it and watch `api/logs/kairos.log` for the
 `mirror refresh started for user ...` and per-stage digest lines. The endpoints are
 `GET /mirror/refresh` (state) and `POST /mirror/refresh` (start; 409 while one is
 running). A run that dies with the process is written off after
-`KAIROS_REFRESH_STALE_MINUTES` (default 30) so the button comes back.
+`REFRESH_STALE_MINUTES` (default 30) so the button comes back.
 
 ### Run
 
 Postgres plus two processes. Fill in `DAILY_API_KEY`, `DEEPGRAM_API_KEY`,
 `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `OPENROUTER_API_KEY`, and the
-`KAIROS_MODEL_*` slugs first; the agent runs inside the session service, one task per
+`MODEL_*` slugs first; the agent runs inside the session service, one task per
 conversation.
 
 ```bash
@@ -285,7 +285,7 @@ cd src && bun dev                                                     # UI at :3
 ```
 
 Or from the repo root, in two terminals: `make api` and `make web`.
-`make api` runs with `KAIROS_LOG_LEVEL=DEBUG` and appends to `api/logs/kairos.log`.
+`make api` runs with `LOG_LEVEL=DEBUG` and appends to `api/logs/kairos.log`.
 
 Then open [localhost:3000](http://localhost:3000), sign in with Google (see
 [Google sign-in](#google-sign-in)), press **Start talking**, and press the
@@ -315,7 +315,7 @@ set it for you.
 Each turn prints what you said, the move that won, every Thompson draw (winner starred),
 raw and calibrated features as `value~reliability` pairs, what Kairos said, and the
 signals that followed. The agent also logs `speech-end to first-audio p95=...` when a
-session ends, and warns when that exceeds `KAIROS_FIRST_AUDIO_BUDGET_MS`.
+session ends, and warns when that exceeds `FIRST_AUDIO_BUDGET_MS`.
 
 ### Resetting between experiments
 
@@ -388,7 +388,7 @@ them in this order (later ones need earlier turns as history):
    again → `rephrase` signal on the second turn.
 3. Let any answer play out fully → `response_completed` signal.
 4. Press, say **nothing**, press again → the orb should return to idle within ~4s
-   (`KAIROS_SILENT_TURN_TIMEOUT_MS`), and no trace row should appear for that press.
+   (`SILENT_TURN_TIMEOUT_MS`), and no trace row should appear for that press.
 
 **6. Session C — the speculation trick.** Say a long sentence that swerves at the end:
 *"So I was wondering about the history of Rome and — actually never mind, what time is
@@ -414,7 +414,7 @@ grep -E "barge-in|silent|speculative|re-reading|first-audio" api/logs/kairos.log
 
 - Every feature at reliability `0.00` means the readers are timing out and degrading
   to priors (which also forces high-stakes, exploit-only turns). Raise
-  `KAIROS_READER_TIMEOUT_MS` if real network latency needs it — the default is
+  `READER_TIMEOUT_MS` if real network latency needs it — the default is
   2000ms because speculative reads run during speech, not after.
 - With an empty theta table all arms share the prior, so draws should vary run to run;
   one arm winning *every* turn regardless of what you say is a bug, not a preference.
@@ -459,7 +459,7 @@ service and the manual upload is rejected with a bare `Deploy failed`.
 new container serves traffic. A failed migration fails the deploy and keeps the old
 container up.
 
-The frontend bakes `NEXT_PUBLIC_KAIROS_API_URL` and `NEXT_PUBLIC_GOOGLE_CLIENT_ID` into
+The frontend bakes `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_GOOGLE_CLIENT_ID` into
 the client bundle at build time, so changing either needs a rebuild, not just a restart.
 
 ### Running the digest in production
@@ -485,12 +485,12 @@ railway deployment list --service api --json
 - Start commands are shell-wrapped (`sh -c "... ${PORT:-8000}"`). Railway runs
   `startCommand` without a shell, so a bare `$PORT` is passed literally and uvicorn
   rejects it.
-- `KAIROS_ALLOWED_ORIGINS` on `api` must contain the `web` origin or the browser is
+- `ALLOWED_ORIGINS` on `api` must contain the `web` origin or the browser is
   blocked by CORS.
 - `digest` sets `railwayConfigFile` to `api/railway.digest.json`; otherwise it inherits
   `api/railway.json` and fails the API's `/health` check, which a one-shot job never
   answers.
-- `KAIROS_JWT_SECRET` must be identical on `api` and `digest`, and changing it signs
+- `JWT_SECRET` must be identical on `api` and `digest`, and changing it signs
   everyone out.
 - `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is baked into the `web` bundle at build time, so changing
   it needs a redeploy (`make deploy-web`), not just a variable edit.

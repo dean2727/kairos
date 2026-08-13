@@ -30,13 +30,13 @@ class ServiceSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
 
     daily_api_url: str = Field("https://api.daily.co/v1", validation_alias="DAILY_API_URL")
-    room_expiry_minutes: int = Field(120, validation_alias="KAIROS_ROOM_EXPIRY_MINUTES")
-    token_expiry_minutes: int = Field(120, validation_alias="KAIROS_TOKEN_EXPIRY_MINUTES")
+    room_expiry_minutes: int = Field(120, validation_alias="ROOM_EXPIRY_MINUTES")
+    token_expiry_minutes: int = Field(120, validation_alias="TOKEN_EXPIRY_MINUTES")
     allowed_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000"],
-        validation_alias="KAIROS_ALLOWED_ORIGINS",
+        validation_alias="ALLOWED_ORIGINS",
     )
-    refresh_stale_minutes: int = Field(30, validation_alias="KAIROS_REFRESH_STALE_MINUTES")
+    refresh_stale_minutes: int = Field(30, validation_alias="REFRESH_STALE_MINUTES")
 
 
 @lru_cache

@@ -131,7 +131,7 @@ class OpenRouterDigestClient:
         """The model slug the digest calls run on.
 
         Returns:
-            ``KAIROS_MODEL_DIGEST`` when set, else the night-judge slug.
+            ``MODEL_DIGEST`` when set, else the night-judge slug.
 
         Raises:
             AttributeError: Never; both settings objects are validated.

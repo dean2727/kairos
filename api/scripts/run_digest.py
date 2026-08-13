@@ -2,7 +2,7 @@
 
 Re-derives facts, conditioned traits, and the narrative from the verbatim
 tape, replacing the stored digests wholesale. Needs ``OPENROUTER_API_KEY``
-and a model slug (``KAIROS_MODEL_DIGEST`` or the ``KAIROS_MODEL_JUDGE``
+and a model slug (``MODEL_DIGEST`` or the ``MODEL_JUDGE``
 fallback).
 
     cd api && uv run python scripts/run_digest.py               # every user

@@ -8,7 +8,7 @@ interaction_model: "explicit push-to-talk with barge-in"
 transport: "Daily WebRTC"
 orchestrator: "Pipecat PipelineWorker"
 asr: "Deepgram nova-3-general"
-response_model: "OpenRouter model selected by KAIROS_MODEL_MAIN"
+response_model: "OpenRouter model selected by MODEL_MAIN"
 tts: "ElevenLabs eleven_flash_v2_5"
 memory: "Postgres + pgvector, session-cached MemoryStore"
 ---
@@ -28,7 +28,7 @@ conversation proposed in the prior
 | --- | --- | --- |
 | It is ambiguous whether a user is done talking or is pausing to think while trying to get their thoughts out. | `TalkButton` and `useKairosSession` send explicit `kairos.ptt` `down`/`up` messages over Daily; `TurnGate` treats those edges as the only turn boundary. VAD is disabled with `vad_analyzer=None`. | No premature endpointing, but the user must operate a control. A later prototype should compare this baseline with Silero VAD plus `LocalSmartTurnAnalyzerV3`. |
 | The mic should not listen before the user deliberately starts a turn. | `useKairosSession` acquires the mic at join for a fast first press, immediately calls `DailyCall.setLocalAudio(false)`, and opens it only on talk. | Strong privacy and control; less conversationally natural than an open-mic call. |
-| Closing the mic can clip the last phoneme or word. | The browser sends `kairos.ptt: up` immediately but keeps local audio open for `MIC_CLOSE_DELAY_MS = 250`; the backend also allows `KAIROS_TURN_STOP_AGGREGATION_MS = 250` for late Deepgram finals. | Better transcript tails at the cost of a fixed post-stop settling window. |
+| Closing the mic can clip the last phoneme or word. | The browser sends `kairos.ptt: up` immediately but keeps local audio open for `MIC_CLOSE_DELAY_MS = 250`; the backend also allows `TURN_STOP_AGGREGATION_MS = 250` for late Deepgram finals. | Better transcript tails at the cost of a fixed post-stop settling window. |
 | Users need honest feedback while the system is listening, deciding, generating, or speaking. | `DailyStateNotifier` publishes `idle`, `listening`, `deciding`, `responding`, and `speaking`; `turnReducer`, `Orb`, and `phaseLabel` render those states rather than presenting processing as silence. | The UI exposes pipeline delay, but it does not identify which stage is slow. |
 | A user must be able to stop an unwanted or overly long response. | `canTalk()` permits a new turn while Kairos is deciding, responding, or speaking. `TurnGate.press()` calls `broadcast_interruption()`, flushes TTS, records `barge_in`, and moves directly to listening. | Barge-in is immediate and measurable; interruption is an event, not a persistent UI state. |
 | Kairos should remember relevant history without letting an identity summary bias its interpretation of the current utterance. | `MemoryStore` retrieves facts and traits for `ReaderInput`; the latest narrative is excluded from readers and injected only into the final system prompt. Disputed facts are excluded. | Preserves the perception/expression boundary. Memory is cached for the session, so Mirror edits become visible on the next session. |
@@ -47,7 +47,7 @@ conversation proposed in the prior
 | ASR | `KairosDeepgramSTTService` wrapping Pipecat `DeepgramSTTService` |
 | Per-turn control | `DecisionProcessor`; `decide`; Sensei constitution, playbooks, readers, and contextual bandit |
 | Memory retrieval | `MemoryStore` / `TurnMemory`; `PostgresRepository`; `BAAI/bge-small-en-v1.5` when `sentence-transformers` is available |
-| Response model | Pipecat `OpenRouterLLMService`, configured by `KAIROS_MODEL_MAIN` |
+| Response model | Pipecat `OpenRouterLLMService`, configured by `MODEL_MAIN` |
 | TTS | Pipecat `ElevenLabsTTSService`, `eleven_flash_v2_5`, sentence-boundary streaming |
 | Persistence and telemetry | Postgres traces/signals through `Repository`; `TurnRecorder`; `SessionTimingTracker` |
 
@@ -65,7 +65,7 @@ sequenceDiagram
     participant MEM as MemoryStore (PostgresRepository, in-process ranking)
     participant DEC as Kairos decider (readers, gate, bandit, playbook)
     participant AGG as LLMContextAggregatorPair (user aggregator)
-    participant LLM as OpenRouterLLMService (KAIROS_MODEL_MAIN)
+    participant LLM as OpenRouterLLMService (MODEL_MAIN)
     participant TTS as ElevenLabsTTSService (eleven_flash_v2_5)
 
     U->>UI: Press Talk

@@ -62,35 +62,35 @@ class MemorySettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
 
-    model: str | None = Field(None, validation_alias="KAIROS_MODEL_DIGEST")
-    temperature: float = Field(0.0, validation_alias="KAIROS_DIGEST_TEMPERATURE")
-    seed: int = Field(7, validation_alias="KAIROS_DIGEST_SEED")
-    max_tokens: int = Field(4096, validation_alias="KAIROS_DIGEST_MAX_TOKENS")
-    max_traces: int = Field(10000, validation_alias="KAIROS_DIGEST_MAX_TRACES")
-    chunk_turns: int = Field(40, validation_alias="KAIROS_DIGEST_CHUNK_TURNS")
-    max_concurrency: int = Field(4, validation_alias="KAIROS_DIGEST_MAX_CONCURRENCY")
-    fact_merge_threshold: float = Field(0.9, validation_alias="KAIROS_FACT_MERGE_THRESHOLD")
+    model: str | None = Field(None, validation_alias="MODEL_DIGEST")
+    temperature: float = Field(0.0, validation_alias="DIGEST_TEMPERATURE")
+    seed: int = Field(7, validation_alias="DIGEST_SEED")
+    max_tokens: int = Field(4096, validation_alias="DIGEST_MAX_TOKENS")
+    max_traces: int = Field(10000, validation_alias="DIGEST_MAX_TRACES")
+    chunk_turns: int = Field(40, validation_alias="DIGEST_CHUNK_TURNS")
+    max_concurrency: int = Field(4, validation_alias="DIGEST_MAX_CONCURRENCY")
+    fact_merge_threshold: float = Field(0.9, validation_alias="FACT_MERGE_THRESHOLD")
     context_cluster_threshold: float = Field(
-        0.55, validation_alias="KAIROS_CONTEXT_CLUSTER_THRESHOLD"
+        0.55, validation_alias="CONTEXT_CLUSTER_THRESHOLD"
     )
-    exception_min_cluster: int = Field(2, validation_alias="KAIROS_EXCEPTION_MIN_CLUSTER")
-    haircut_per_diffuse: float = Field(0.8, validation_alias="KAIROS_TRAIT_HAIRCUT_PER_DIFFUSE")
-    changepoint_recent_days: int = Field(14, validation_alias="KAIROS_CHANGEPOINT_RECENT_DAYS")
-    changepoint_min_recent: int = Field(3, validation_alias="KAIROS_CHANGEPOINT_MIN_RECENT")
-    changepoint_divergence: float = Field(0.6, validation_alias="KAIROS_CHANGEPOINT_DIVERGENCE")
-    changepoint_demotion: float = Field(0.5, validation_alias="KAIROS_CHANGEPOINT_DEMOTION")
-    top_k_facts: int = Field(6, validation_alias="KAIROS_MEMORY_TOP_K_FACTS")
-    top_k_traits: int = Field(4, validation_alias="KAIROS_MEMORY_TOP_K_TRAITS")
+    exception_min_cluster: int = Field(2, validation_alias="EXCEPTION_MIN_CLUSTER")
+    haircut_per_diffuse: float = Field(0.8, validation_alias="TRAIT_HAIRCUT_PER_DIFFUSE")
+    changepoint_recent_days: int = Field(14, validation_alias="CHANGEPOINT_RECENT_DAYS")
+    changepoint_min_recent: int = Field(3, validation_alias="CHANGEPOINT_MIN_RECENT")
+    changepoint_divergence: float = Field(0.6, validation_alias="CHANGEPOINT_DIVERGENCE")
+    changepoint_demotion: float = Field(0.5, validation_alias="CHANGEPOINT_DEMOTION")
+    top_k_facts: int = Field(6, validation_alias="MEMORY_TOP_K_FACTS")
+    top_k_traits: int = Field(4, validation_alias="MEMORY_TOP_K_TRAITS")
     commitment_relevance_threshold: float = Field(
-        0.35, validation_alias="KAIROS_COMMITMENT_RELEVANCE_THRESHOLD"
+        0.35, validation_alias="COMMITMENT_RELEVANCE_THRESHOLD"
     )
-    mirror_confirm_step: float = Field(0.25, validation_alias="KAIROS_MIRROR_CONFIRM_STEP")
-    mirror_contest_widen: float = Field(0.5, validation_alias="KAIROS_MIRROR_CONTEST_WIDEN")
+    mirror_confirm_step: float = Field(0.25, validation_alias="MIRROR_CONFIRM_STEP")
+    mirror_contest_widen: float = Field(0.5, validation_alias="MIRROR_CONTEST_WIDEN")
 
     @field_validator("model", mode="before")
     @classmethod
     def _blank_is_unset(cls, value: object) -> object:
-        """Treat a blank ``KAIROS_MODEL_DIGEST`` as absent.
+        """Treat a blank ``MODEL_DIGEST`` as absent.
 
         Args:
             value: The raw environment value.

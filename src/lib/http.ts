@@ -5,8 +5,8 @@
  * a cookie: every authenticated call carries the bearer token explicitly.
  */
 
-/** The session service. Set NEXT_PUBLIC_KAIROS_API_URL to point at a deployment. */
-export const API_BASE = process.env.NEXT_PUBLIC_KAIROS_API_URL ?? "http://localhost:8000";
+/** The session service. Set NEXT_PUBLIC_API_URL to point at a deployment. */
+export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 /** A failed call to the API. `status` is null when the request never landed. */
 export class ApiError extends Error {

@@ -41,7 +41,7 @@ def _pick_level(explicit: int | None, configured: str | None) -> int:
 
     Args:
         explicit: Level passed by the caller, if any.
-        configured: ``KAIROS_LOG_LEVEL`` value, if set.
+        configured: ``LOG_LEVEL`` value, if set.
 
     Returns:
         The level to configure the root logger with.
@@ -55,7 +55,7 @@ def _pick_level(explicit: int | None, configured: str | None) -> int:
         return logging.INFO
     level = logging.getLevelNamesMapping().get(configured.strip().upper())
     if level is None:
-        raise LoggingConfigError(f"KAIROS_LOG_LEVEL={configured!r} is not a logging level")
+        raise LoggingConfigError(f"LOG_LEVEL={configured!r} is not a logging level")
     return level
 
 
@@ -109,9 +109,9 @@ def setup_logging(level: int | None = None) -> None:
     """Configure root logging with a module-traceable formatter.
 
     Args:
-        level: Root log level; when omitted, ``KAIROS_LOG_LEVEL`` decides
+        level: Root log level; when omitted, ``LOG_LEVEL`` decides
             (e.g. ``DEBUG`` for test conversations) and defaults to ``INFO``.
-            ``KAIROS_LOG_FILE``, when set, is appended to as well as stderr.
+            ``LOG_FILE``, when set, is appended to as well as stderr.
 
     Returns:
         None.

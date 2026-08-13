@@ -62,9 +62,9 @@ _GYM_COMMITMENT = "Committed to the gym three times a week and has been skipping
 _NARRATIVE_TEXT = "Trust him to face work decisions head-on; soften anything about money."
 
 _SETTINGS = MemorySettings(
-    KAIROS_DIGEST_CHUNK_TURNS=4,
-    KAIROS_MEMORY_TOP_K_FACTS=20,
-    KAIROS_MEMORY_TOP_K_TRAITS=10,
+    DIGEST_CHUNK_TURNS=4,
+    MEMORY_TOP_K_FACTS=20,
+    MEMORY_TOP_K_TRAITS=10,
 )
 
 

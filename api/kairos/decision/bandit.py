@@ -64,8 +64,8 @@ class BanditPriorSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
 
-    prior_variance: float = Field(1.0, validation_alias="KAIROS_BANDIT_PRIOR_VARIANCE")
-    noise_variance: float = Field(0.25, validation_alias="KAIROS_BANDIT_NOISE_VARIANCE")
+    prior_variance: float = Field(1.0, validation_alias="BANDIT_PRIOR_VARIANCE")
+    noise_variance: float = Field(0.25, validation_alias="BANDIT_NOISE_VARIANCE")
 
 
 @lru_cache
