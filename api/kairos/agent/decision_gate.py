@@ -187,7 +187,9 @@ class SmartTurnDecisionGate(FrameProcessor):
                     FrameDirection.UPSTREAM,
                 )
                 if arm != "hold_silence":
-                    await self.push_frame(TTSSpeakFrame(_silence_line(arm)))
+                    line = _silence_line(arm)
+                    await self._recorder.attach_response(line)
+                    await self.push_frame(TTSSpeakFrame(line))
                 delay_ms *= self._settings.silence_checkpoint_backoff
 
             remaining_ms = self._settings.silence_max_ms - self._elapsed_silence_ms()
