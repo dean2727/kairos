@@ -41,6 +41,14 @@ PHI_FEATURE_NAMES: tuple[str, ...] = (
     "u_traits",
     "rephrase_rate",
     "response_latency",
+    "turn_completion",
+    "completion_trend",
+    "incomplete_pauses",
+    "longest_mid_turn_pause",
+    "loudness_mean",
+    "loudness_variance",
+    "terminal_loudness_slope",
+    "voiced_ratio",
 )
 
 # Bias term + one weight per named feature.
