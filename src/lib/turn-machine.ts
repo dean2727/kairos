@@ -12,7 +12,9 @@ export type Phase =
   | "offline"
   | "connecting"
   | "idle"
+  | "muted"
   | "listening"
+  | "holding"
   | "deciding"
   | "responding"
   | "speaking"
@@ -22,8 +24,8 @@ export type TurnAction =
   | { kind: "connecting" }
   | { kind: "connected" }
   | { kind: "agent"; state: TurnState }
-  | { kind: "talk-start" }
-  | { kind: "talk-end" }
+  | { kind: "muted" }
+  | { kind: "unmuted" }
   | { kind: "left" }
   | { kind: "failed"; message: string };
 
@@ -34,29 +36,6 @@ export interface TurnMachineState {
 }
 
 export const initialTurnState: TurnMachineState = { phase: "offline", message: null };
-
-/** Phases in which pressing the talk toggle means something. */
-const TALKABLE: ReadonlySet<Phase> = new Set<Phase>([
-  "idle",
-  "deciding",
-  "responding",
-  "speaking",
-]);
-
-/** Whether the person can start a turn right now (speaking over Kairos included). */
-export function canTalk(state: TurnMachineState): boolean {
-  return TALKABLE.has(state.phase);
-}
-
-/**
- * Whether the talk control should stay interactive.
- *
- * Listening is included so an open mic is not disabled mid-turn (which would
- * force-close it via the button's "close when disabled" path).
- */
-export function isTalkControlEnabled(state: TurnMachineState): boolean {
-  return canTalk(state) || state.phase === "listening";
-}
 
 /** Whether a session is live, whatever the conversation is doing. */
 export function isConnected(state: TurnMachineState): boolean {
@@ -76,13 +55,13 @@ export function turnReducer(state: TurnMachineState, action: TurnAction): TurnMa
       return { phase: "connecting", message: null };
     case "connected":
       return { phase: "idle", message: null };
-    case "talk-start":
-      return canTalk(state) ? { phase: "listening", message: null } : state;
-    case "talk-end":
-      return state.phase === "listening" ? { phase: "deciding", message: null } : state;
+    case "muted":
+      return isConnected(state) ? { phase: "muted", message: null } : state;
+    case "unmuted":
+      return state.phase === "muted" ? { phase: "idle", message: null } : state;
     case "agent":
       if (!isConnected(state)) return state;
-      if (state.phase === "listening" && action.state !== "speaking") return state;
+      if (state.phase === "muted") return state;
       return { phase: action.state, message: null };
     case "left":
       return { phase: "offline", message: null };
@@ -95,7 +74,9 @@ const PHASE_LABELS: Record<Phase, string> = {
   offline: "Not connected",
   connecting: "Connecting",
   idle: "Listening for you to start",
+  muted: "Microphone muted",
   listening: "Hearing you out",
+  holding: "Giving you space to think",
   deciding: "Choosing how to answer",
   responding: "Putting it into words",
   speaking: "Speaking",

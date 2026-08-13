@@ -11,7 +11,6 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { createSession, SessionRequestError } from "@/lib/api";
 import type { AgentStateMessage, TurnState } from "@/lib/generated/AgentStateMessage";
-import type { PushToTalkMessage } from "@/lib/generated/PushToTalkMessage";
 import type { SessionResponse } from "@/lib/generated/SessionResponse";
 import { initialTurnState, turnReducer, type TurnMachineState } from "@/lib/turn-machine";
 
@@ -19,11 +18,10 @@ import { initialTurnState, turnReducer, type TurnMachineState } from "@/lib/turn
  * How long the microphone stays open after the talk toggle closes, so the tail
  * of the last word reaches the transcriber before the track goes quiet.
  */
-const MIC_CLOSE_DELAY_MS = 250;
-
 const AGENT_STATES: ReadonlySet<string> = new Set<TurnState>([
   "idle",
   "listening",
+  "holding",
   "deciding",
   "responding",
   "speaking",
@@ -45,16 +43,15 @@ export interface KairosSession extends TurnMachineState {
   audioRef: React.RefObject<HTMLAudioElement | null>;
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
-  startTalking: () => Promise<void>;
-  stopTalking: () => Promise<void>;
+  muted: boolean;
+  toggleMute: () => Promise<void>;
 }
 
 /**
- * Owns the Daily call, the push-to-talk microphone, and the turn machine.
+ * Owns the Daily call, the open microphone, and the turn machine.
  *
- * Turn boundaries are explicit: the microphone is closed except while a turn
- * is open, and each edge is sent to the agent as an app message, which is what
- * makes endpointing deterministic on the server.
+ * The server owns turn boundaries through local VAD and Smart Turn. The only
+ * client audio control is a real transport-level mute.
  */
 export function useKairosSession(): KairosSession {
   const [state, dispatch] = useReducer(turnReducer, initialTurnState);
@@ -62,11 +59,9 @@ export function useKairosSession(): KairosSession {
   const { token } = useAuth();
   const callRef = useRef<DailyCall | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const micCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [muted, setMuted] = useState(false);
 
   const teardown = useCallback(async () => {
-    if (micCloseTimer.current) clearTimeout(micCloseTimer.current);
-    micCloseTimer.current = null;
     const call = callRef.current;
     callRef.current = null;
     if (!call) return;
@@ -111,9 +106,8 @@ export function useKairosSession(): KairosSession {
       });
 
       await call.join({ url: created.room_url, token: created.token });
-      // The mic is acquired at join so the first press is instant, then closed:
-      // push-to-talk means Kairos hears nothing until it is invited to.
-      await call.setLocalAudio(false);
+      await call.setLocalAudio(true);
+      setMuted(false);
       dispatch({ kind: "connected" });
     } catch (cause) {
       await teardown();
@@ -131,47 +125,21 @@ export function useKairosSession(): KairosSession {
     dispatch({ kind: "left" });
   }, [teardown]);
 
-  const sendPushToTalk = useCallback((next: PushToTalkMessage["state"]) => {
-    const message: PushToTalkMessage = { type: "kairos.ptt", state: next };
-    callRef.current?.sendAppMessage(message, "*");
-  }, []);
-
-  const startTalking = useCallback(async () => {
+  const toggleMute = useCallback(async () => {
     const call = callRef.current;
     if (!call) return;
-    if (micCloseTimer.current) {
-      clearTimeout(micCloseTimer.current);
-      micCloseTimer.current = null;
-    }
-    dispatch({ kind: "talk-start" });
+    const next = !muted;
     try {
-      await call.setLocalAudio(true);
-      sendPushToTalk("down");
+      await call.setLocalAudio(!next);
+      setMuted(next);
+      dispatch({ kind: next ? "muted" : "unmuted" });
     } catch (cause) {
       const message =
-        cause instanceof Error ? cause.message : "Could not open the microphone.";
+        cause instanceof Error ? cause.message : "Could not change the microphone.";
       dispatch({ kind: "failed", message });
       await teardown();
     }
-  }, [sendPushToTalk, teardown]);
+  }, [muted, teardown]);
 
-  const stopTalking = useCallback(async () => {
-    const call = callRef.current;
-    if (!call) return;
-    dispatch({ kind: "talk-end" });
-    try {
-      sendPushToTalk("up");
-      micCloseTimer.current = setTimeout(() => {
-        void call.setLocalAudio(false);
-        micCloseTimer.current = null;
-      }, MIC_CLOSE_DELAY_MS);
-    } catch (cause) {
-      const message =
-        cause instanceof Error ? cause.message : "The call dropped while talking.";
-      dispatch({ kind: "failed", message });
-      await teardown();
-    }
-  }, [sendPushToTalk, teardown]);
-
-  return { ...state, session, audioRef, connect, disconnect, startTalking, stopTalking };
+  return { ...state, session, audioRef, connect, disconnect, muted, toggleMute };
 }
