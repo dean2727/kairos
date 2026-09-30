@@ -14,6 +14,7 @@ See [MVP-PLAN.md](MVP-PLAN.md) for the full build plan and architecture.
   Alembic migrations
 - `api/sensei/` — constitution, playbooks, rubrics (versioned markdown)
 - `Research/` — the literature behind the design
+- `plans/` — proposed plans: the Laya move-selection candidate (001) and the preference study (002)
 
 ## Setup
 
@@ -496,6 +497,74 @@ railway deployment list --service api --json
   it needs a redeploy (`make deploy-web`), not just a variable edit.
 - `web`'s deployed origin has to be listed under the Google client's authorized JavaScript
   origins, or the button renders and then silently refuses.
+
+## Laya move-selection candidate (offline, plan 001)
+
+An offline candidate for choosing the move, built on the open-weight
+[Laya](https://huggingface.co/convaiinnovations/laya) decision model. Nothing on the live
+path imports it; see [plans/001-laya-continual-learning.md](plans/001-laya-continual-learning.md)
+for the staged plan and [plans/002-preference-study.md](plans/002-preference-study.md) for
+where the labels come from.
+
+Setup (pulls `torch` + `transformers`; the first load downloads the checkpoint, ~1.7 GB,
+from Hugging Face). A CUDA GPU or Apple MPS is strongly recommended for training:
+
+```bash
+cd api
+uv sync --group laya --group evals
+```
+
+Settings live under `LAYA_*` in `.env` (see `.env.example`). Pin `LAYA_REVISION` to a Hub
+commit before training anything you intend to keep.
+
+**Labels.** Two JSONL files in `api/evals/datasets/`, both gitignored because they hold
+other people's conversation excerpts:
+
+- `move_examples.jsonl` — one `MoveExample` per line: the evidence packet, the feasible
+  arms, the *set* of acceptable moves, the unacceptable ones, and whether anything was
+  worth challenging.
+- `move_judgments.jsonl` — one `PairwiseJudgment` per line: two moves' replies, the
+  rater's verdict (a / b / both_fine / both_bad), and a reason code.
+
+The format is in `move_examples.example.jsonl` / `move_judgments.example.jsonl`; the schema
+is `api/kairos/laya/dataset.py`. Splits are grouped by conversation and chronological, so
+the test set is always the latest conversations.
+
+**Screening eval** (always-comply vs base Laya vs your trained head, same held-out test
+split, same metrics):
+
+```bash
+cd api
+uv run braintrust eval evals/eval_move_selection.py
+# offline, without a Braintrust key:
+uv run braintrust eval evals/eval_move_selection.py --no-send-logs
+```
+
+What to expect: one summary per candidate with `acceptable_hit_score`,
+`acceptable_mass_score`, `warranted_challenge_score`, `no_unjustified_pushback_score`, and
+`admit_ignorance_score` (a scorer is missing from a summary when no test turn applied to it).
+Base Laya near always-comply is the expected zero-shot result; it is untrained for this task.
+
+**Train a head** (encoder frozen, only the ~26M-parameter decision head trains):
+
+```bash
+cd api
+uv run python scripts/train_laya_head.py \
+    --examples evals/datasets/move_examples.jsonl \
+    --judgments evals/datasets/move_judgments.jsonl
+```
+
+What to expect: split sizes, base-Laya validation metrics, one `epoch N train_loss=… val=…`
+line per epoch, early stopping on validation set loss, a fitted choice temperature, final
+`val` / `test` / `anchors` metrics, and finally `head <version> ready: set LAYA_HEAD_PATH=…`.
+The head lands in `api/artifacts/laya_heads/<version>/` (`head.safetensors`,
+`head_meta.json`, `calibration.json`); the version is a content hash of the weights. It
+refuses to run with fewer than `LAYA_TRAIN_MIN_EXAMPLES` training examples.
+
+Set `LAYA_HEAD_PATH` to that directory and rerun the screening eval to get a `laya_head`
+experiment next to the other two. A head refuses to load onto a different base checkpoint,
+question wording (`kairos/laya/prompts/move_question.json`), or state layout than it was
+trained with.
 
 ## Development
 

@@ -36,3 +36,14 @@ Datasets are line-delimited JSON, one labeled example per line, each with
 scorer checks). Add rows from real tape excerpts as failure modes show up —
 especially cases where a contradiction should become an exception, or where a
 commitment should be attested `broken`.
+
+## Move-selection screening (plan 001)
+
+`eval_move_selection.py` is separate from the memory evals: it scores move-selection
+candidates (always-comply, base Laya, a trained Laya head) on the held-out split of
+`datasets/move_examples.jsonl` with the pre-declared metrics in
+`kairos/laya/metrics.py`, in the `kairos-move-selection` project. It needs
+`uv sync --group laya --group evals`. The label files are gitignored (they hold other
+people's conversation excerpts); see the `*.example.jsonl` files for the format and the
+root README section "Laya move-selection candidate" for commands.
+
