@@ -223,3 +223,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Laya head checkpoints (~100 MB each); versioned by content hash, not by git.
+api/artifacts/
+# Move-selection labels hold other people's conversation excerpts (plans/002):
+# never commit them. Only the *.example.jsonl format samples are tracked.
+api/evals/datasets/move_examples.jsonl
+api/evals/datasets/move_judgments.jsonl

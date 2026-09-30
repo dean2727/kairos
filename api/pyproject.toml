@@ -33,6 +33,13 @@ dev = [
 evals = [
     "braintrust>=0.31.0",
 ]
+# Offline Laya move-selection candidate (plans/001). Kept out of the deployed images:
+# torch + transformers are large, and nothing on the live path imports kairos.laya.
+# Pinned exactly: head training reuses laya.Agent internals (see kairos/laya/training.py).
+laya = [
+    "laya==0.3.22",
+    "safetensors>=0.4.0",
+]
 
 [tool.ruff]
 line-length = 100
