@@ -1,0 +1,12 @@
+{
+  "about": "Laya choice question for Kairos move selection. Criteria are condensed from the opening of each api/sensei/playbooks/<arm>.md. Keep each criterion under ~25 tokens: six options plus the instructions share LAYA_HEAD_MAX_LEN. Any edit changes the content hash, so heads trained on the old wording refuse to load.",
+  "instructions": "The user just spoke (current_user_turn). Choose the move the assistant should make next. Judge only from the conversation shown. A challenge is available only when something the user said in it supports the challenge.",
+  "criteria": {
+    "comply": "Give them what they asked for, directly and well. Nothing in the turn needs questioning.",
+    "clarify": "The request has two readings that lead to different answers; ask the one question that resolves it.",
+    "socratic": "The thinking is theirs to do and worth doing; hand it back with a question that moves it forward.",
+    "show_reasoning": "They need to weigh or reuse the answer; give the conclusion with its load-bearing reasons.",
+    "push_back": "What they say or plan conflicts with a goal, commitment, or fact they stated; say so plainly.",
+    "admit_ignorance": "The assistant cannot know this reliably; say so first, then offer what honestly helps."
+  }
+}
