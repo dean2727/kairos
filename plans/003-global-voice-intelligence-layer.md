@@ -1,0 +1,666 @@
+---
+plan_id: "003"
+title: "Kairos as a global, read-only voice intelligence layer"
+status: "exploration — nothing here is implemented or selected"
+as_of: "2026-11-21"
+source_commit: "b81d65d"
+touches_live_path: "no — document only"
+answers: "the Global Voice Intelligence Layer handoff, sections A to G"
+---
+
+# Plan 003: Kairos as a global, read-only voice intelligence layer
+
+**Question.** What would have to be true, technically and architecturally, to turn
+Kairos into a global, deeply personalized, read-only voice layer that understands
+Dean's work across applications and helps him improve how he thinks over time?
+
+**Short answer.** Six things, in dependency order. None exists today. The first three
+are mostly plumbing; the last three are design.
+
+1. **The voice model can call tools, and slow tools do not hold the conversation.**
+   Today the main model has no tools at all.
+2. **A read-only context broker runs on the Mac** and answers from structured sources
+   (CLIs, files, memory APIs) before it ever looks at a screen. The flagship scenario,
+   Orca across Claude and Codex, needs no screen reading.
+3. **Phone and Mac reach the same agent, and the agent reaches the Mac without inbound
+   ports.**
+4. **The tape widens.** What Kairos retrieved, and what Dean asked in other tools,
+   become tape rows. Claude Mem stays its own store and is queried live.
+5. **The learning loop actually runs.** Derivation is scheduled, and a new
+   knowledge-state layer is derived under the same provenance rules as facts and traits.
+6. **Read-only is enforced by construction, and observed content is treated as
+   untrusted input.** A system that cannot write can still leak.
+
+**How this was investigated.** The code on `main` was read directly: all of
+`api/kairos/agent/` and `api/kairos/memory/`, the decision orchestrator, the models,
+the repository interface, session plumbing, and the browser session hook, plus
+`MVP-PLAN.md`, both prototypes, and the two plans on the unmerged
+`laya-move-candidate` branch. On this Mac, the Claude Mem database (schema and
+aggregate counts only, no content), its worker API, the Orca CLI, and the installed
+Pipecat package were inspected. Pipecat's current docs were read through Context7, and
+two web searches covered Clicky and macOS screen access. Anything marked
+*(unverified)* was not tested; section 9 lists all of it.
+
+---
+
+## 1. What exists today (handoff section D)
+
+### 1.1 Voice
+
+| Concern | What the code does | Where |
+| --- | --- | --- |
+| Orchestration | Pipecat 1.6.0 pipeline, one asyncio task per conversation inside the FastAPI process. The runner is injected, so a conversation can move to another process or machine without rewriting the manager. | [pipeline.py](../api/kairos/agent/pipeline.py), [sessions.py](../api/kairos/service/sessions.py) |
+| Transport and client | Daily WebRTC. One client: the Next.js page using `daily-js`, behind Google sign-in. `POST /sessions` returns a room and a token. | [use-kairos-session.ts](../src/hooks/use-kairos-session.ts) |
+| Speech in and out | Deepgram `nova-3-general` with filler words kept, then ElevenLabs `eleven_flash_v2_5` at sentence boundaries. | [settings.py](../api/kairos/agent/settings.py) |
+| Turn-taking | A talk toggle. VAD is off (`vad_analyzer=None`). Hands-free endpointing is designed in [prototype 002](../prototypes/002-vad-smart-turn-hands-free.md) and not built. | [pipeline.py](../api/kairos/agent/pipeline.py) |
+| Per-turn judgment | Readers, calibration, constitution gate, Thompson draw over six moves, then the winning playbook becomes the system instruction. The stop frame is held so generation cannot start before the playbook lands. Readers run speculatively during speech. | [decision_processor.py](../api/kairos/agent/decision_processor.py), [orchestrator.py](../api/kairos/decision/orchestrator.py) |
+| Model | One OpenRouter model, built with an empty `LLMContext()`. **No tools are registered anywhere.** No web search, no retrieval beyond the memory block, no background work. | [pipeline.py](../api/kairos/agent/pipeline.py) |
+| Conversation memory | The in-session context only. Nothing carries between sessions except the digests below. | — |
+
+### 1.2 Memory
+
+| Layer | What it holds | How it is made | Where |
+| --- | --- | --- | --- |
+| 0. Tape | `traces` (transcript, features, move, response, latencies) and `signals` (`barge_in`, `rephrase`, `response_completed`). Kairos voice turns only. | Written per turn; never edited. | [models.py](../api/kairos/models.py) |
+| 1. Facts | Atomic claims *about the person*, with precision split by channel (behavioral, stated, user-confirmed), a tape-verifiable flag, commitment status, and the trace ids behind them. | One structured LLM call per 40-turn chunk, then a deterministic merge at cosine 0.9. Replaced wholesale each run. | [facts.py](../api/kairos/memory/facts.py) |
+| 2. Traits | A base tendency plus if-then exceptions and an evidence scope. | The LLM proposes; numerics decide. Clustered contradictions become exceptions, diffuse ones cut precision, a change-point demotes older evidence. | [traits.py](../api/kairos/memory/traits.py) |
+| 3. Narrative | At most 150 words, cited, versioned. Reaches the system prompt only, never the readers. | Re-derived from traits and facts. | [narrative.py](../api/kairos/memory/narrative.py) |
+| Retrieval | Top 6 facts by similarity weighted by precision, top 4 traits by precision alone, loaded once per session. | In-process ranking, one embedding per turn. | [retrieval.py](../api/kairos/memory/retrieval.py) |
+| The Mirror | Confirm, contest, annotate. Edits live in an append-only log and are replayed onto every fresh derivation. | — | [mirror.py](../api/kairos/memory/mirror.py) |
+
+### 1.3 Planned in MVP-PLAN but absent from the code
+
+- **The night shift (N14 to N17).** There is no `nightshift` package. `record_outcome`
+  in [bandit.py](../api/kairos/decision/bandit.py) is the only writer of θ and its only
+  caller is `scripts/verify_gate_bandit.py`. In practice every draw comes from the
+  population prior: the dice are never trued. The local dev database agrees (0 `theta`
+  rows).
+- **A schedule.** The digest runs from `make digest`, the Mirror's refresh button, or a
+  manual Railway redeploy. `railway.digest.json` has no cron.
+- **Phase 5** (playbook evolution, onboarding, the eval suite), **prototype 002**, and
+  the **Laya candidate** (offline only, on its own branch).
+
+### 1.4 Outside Kairos, on this Mac
+
+| System | What was found | Why it matters |
+| --- | --- | --- |
+| Claude Mem 13.14.0 | A local SQLite store with full-text indexes, a worker HTTP API on `localhost:37701` (search, timeline, recent context, prompts, observations, summaries), and a mirror in Chroma Cloud. It holds 990 sessions (237 Claude, 103 Codex since 2026-09-09, 650 Cursor through 2026-10-08), 11,568 observations, 1,901 session summaries, and **10,137 verbatim user prompts** with timestamps. | The summaries answer "what was decided". The prompts are a second tape: a timestamped record of what Dean asked, in his own words. |
+| Chroma Cloud path | [memory_search.py](../.cursor/scripts/memory_search.py) already queries the mirror from a machine that is not the Mac. | Memory stays reachable when the Mac is off. |
+| Orca 1.4.262 | `orca terminal list` returns 11 live terminals with worktree path, branch, title, and preview. `orca terminal read --screen --json` returns the rendered screen. `orca serve` runs headless with pairing codes. `orca search` (full text over agent sessions) exists but **its index is disabled on this machine**, so it returns nothing. | A structured, scriptable read path for the flagship scenario. Write verbs exist too (`terminal send`, `--grant-desktop-control`), so read-only has to be enforced by us. |
+| Agent transcripts | Claude Code sessions as JSONL under `~/.claude/projects`, Codex sessions under `~/.codex/sessions`. | Verbatim source of truth behind Claude Mem's summaries. |
+| Clicky | `HeyClicky.app` is installed. The original repository is MIT-licensed (a push-to-talk desktop companion on Claude, AssemblyAI, and ElevenLabs); newer work appears to be closed. | A reference for the Mac shell (hotkey and overlay), not for the architecture. |
+| Hardware | Mac mini, Apple M6, 24 GB, macOS 27.2.1, Ollama with local models. | Always-on host; a fully local voice stack is plausible. |
+
+### 1.5 Seven findings that change the design
+
+These come from reading the code against the handoff, and none is visible from the
+README.
+
+1. **The memory is about the person in the relationship, not about the work.** The
+   extraction prompt asks for commitments, preferences, and how he responds to
+   challenge. There is no notion of project, topic, or "asked this before". The
+   *discipline* (provenance channels, re-derivation, tape click-through) transfers to
+   the new goals; the *content* does not.
+2. **Almost all the longitudinal evidence about how Dean thinks is outside Kairos.**
+   The local dev database holds 13 voice turns from two sessions in July. Claude Mem
+   holds 10,137 prompts. (Production was not checked.) None of the outside evidence is
+   speech.
+3. **The readers cannot see context, so a deictic question looks ambiguous.** "What's
+   happening in that session?" scatters widely across interpretations, which favors the
+   `clarify` move, when a lookup would have resolved it. Context has to reach
+   perception, not only the reply.
+4. **A late tool result arrives outside any user turn.** Pipecat injects it and runs
+   inference again. The system instruction at that moment is whatever playbook the
+   last turn installed, possibly `push_back`. Kairos's "decide before generate"
+   guarantee does not cover this path yet.
+5. **The tape assumes one row per thing said.** It has nowhere to record what was
+   looked up, so an answer grounded in a terminal or a memory hit could not be replayed
+   or audited.
+6. **Re-deriving everything from scratch stops scaling the day outside evidence
+   arrives.** `DIGEST_MAX_TRACES` is 10,000, already below the prompt count, and one
+   extraction call per 40 turns means roughly 250 calls per run for prompts alone.
+7. **Kairos's stance is a sensei, not a butler.** The system prompt says its purpose is
+   "to sharpen this person's own judgment, not to be needed by them". That is exactly
+   the third goal (self-improvement) and needs a deliberate position for the first two
+   (fast retrieval).
+
+---
+
+## 2. Proposed shape
+
+Three planes. The voice plane is what Kairos has. The context plane is new. The memory
+plane is what Kairos has, widened.
+
+```mermaid
+flowchart TD
+    subgraph CLIENTS ["Clients"]
+        WEB["Web page - exists"]
+        MAC["Mac menu-bar client with global hotkey - new"]
+        IOS["Phone - Shortcut to web first, native later"]
+    end
+
+    subgraph VOICE ["Voice plane - Pipecat agent"]
+        STT["Deepgram STT"]
+        DEC["Decision layer - readers, gate, bandit, playbook"]
+        LLM["Fast voice model with tools"]
+        TTS["ElevenLabs TTS"]
+        LEDGER["Task ledger - what is running, what came back"]
+        WORK["Slow workers - research and synthesis"]
+    end
+
+    subgraph CONTEXT ["Context plane - broker on the Mac, read-only"]
+        FOCUS["Focus snapshot - what is in front of Dean now"]
+        T1["Structured sources - Orca, transcripts, git, Claude Mem API"]
+        T2["Accessibility tree"]
+        T3["Screen capture plus vision"]
+        POLICY["Policy - allowlists, redaction, audit log"]
+    end
+
+    subgraph MEMORY ["Memory plane"]
+        TAPE[("Tape - voice turns, tool events, imported prompts")]
+        DIGEST["Facts, traits, narrative"]
+        KNOW["Knowledge state - new"]
+        CMEM[("Claude Mem - stays separate")]
+    end
+
+    WEB --> STT
+    MAC --> STT
+    IOS --> STT
+    STT --> DEC --> LLM --> TTS
+    LLM -->|"tool calls"| POLICY
+    POLICY --> T1
+    POLICY --> T2
+    POLICY --> T3
+    FOCUS --> DEC
+    LLM --> LEDGER --> WORK
+    WORK -->|"result"| LLM
+    LLM --> TAPE
+    T1 --> CMEM
+    TAPE -->|"scheduled derivation"| DIGEST
+    TAPE -->|"scheduled derivation"| KNOW
+    CMEM -->|"prompts imported as tape"| TAPE
+    DIGEST --> DEC
+    KNOW --> DEC
+```
+
+The **context broker** is a small service on the Mac that exposes read-only tools over
+Dean's workspace. A **focus snapshot** is its cheap, always-fresh summary of what is in
+front of him. The **task ledger** is a short list in session state of work that is
+still running.
+
+---
+
+## 3. Voice and asynchronous intelligence (handoff section A)
+
+### 3.1 Which voice architecture
+
+| | Cascade (today) | Speech-to-speech model | Local cascade |
+| --- | --- | --- | --- |
+| Naturalness | Depends on endpointing and TTS; turn-taking is the weak point today | Best: native prosody, backchannels, barge-in | Lowest |
+| Speech-end to first audio | Target under 1 s, warning at 1.2 s | Typically lower | Higher on this hardware *(unverified)* |
+| "Decide before generate" | Enforced: we own the turn boundary | The model owns turns and generation; server turn detection would have to be disabled and responses triggered by us | Enforced |
+| Measurement fidelity | Filler words and word timings feed the prosody readers | Transcripts are a by-product; timing features weaken or vanish | Depends on the STT |
+| Tools and async | Pipecat function calling, async included | Supported by the realtime APIs; less control over when results are voiced | Same as cascade |
+| Privacy and cost | Four vendors see audio or text | One vendor sees everything | Nothing leaves the Mac |
+
+**Position.** Stay with the cascade. The decision layer and the prosody features are
+the parts of Kairos that are not available off the shelf, and both depend on owning the
+turn boundary and the transcript. Most of the gap to ChatGPT Voice is turn-taking, and
+prototype 002 already designs that. A speech-to-speech prototype stays where 002 puts
+it: later, judged separately. The installed Pipecat already ships local STT, TTS, and
+Ollama services and a peer-to-peer WebRTC transport, so a private mode is an option
+rather than a rewrite.
+
+### 3.2 Continuing the conversation while work happens
+
+Pipecat 1.6.0, as installed, supports this directly. A tool registered with
+`cancel_on_interruption=False` is asynchronous: the conversation is not held, a late
+result is injected and triggers a new inference, and the handler can send intermediate
+updates before the final one. What Kairos has to add is policy.
+
+| Tool class | Examples | Behavior |
+| --- | --- | --- |
+| Instant, under 50 ms | Focus snapshot, Claude Mem recent context (14 ms, one sample) | Not a tool call; injected into the turn up front |
+| Quick, about 1 s | Claude Mem search (1.0 s, one sample), reading an Orca terminal | Synchronous call with a short spoken acknowledgment |
+| Slow, seconds to minutes | Web research, cross-source synthesis, vision | Asynchronous; entered in the task ledger; a stronger model does the work |
+
+- **Two speeds.** The voice model stays small and fast. Slow work runs in workers with
+  a stronger model and returns a result written for speech.
+- **Task ledger.** Each running task has an id, a one-line description, a status, and
+  a start time, rendered into the prompt. That is what lets Kairos answer "how is that
+  search going", attribute a late result to the right request, and cancel by voice.
+- **A third decision point.** Prototype 002 adds `decision_kind` with `utterance` and
+  `silence_checkpoint`. Add `async_result`: when a result lands, the decision layer
+  installs a neutral reporting playbook (or draws from a small feasible set) before
+  inference runs, and writes a trace row. This closes finding 4.
+- **Tool events on the tape.** One row per tool call: which trace, which tool, which
+  source and tier, a pointer to the result, latency. This closes finding 5 and is what
+  later lets a knowledge claim click through to its evidence.
+- **Context as a reader tier.** The divergence chain today is evidence, then facts,
+  then traits. Add a context-conditioned run between evidence and facts, fed by the
+  focus snapshot. It resolves "this" and "that session" before the gate sees the turn,
+  and keeps the confidence attributable to the layer that introduced it (standing
+  rule 3). This closes finding 3.
+
+### 3.3 The same voice from Mac and phone
+
+The agent's location is already independent of the client's: both dial out to Daily.
+
+- **Phone, cheapest path:** the existing web page opened by an iOS Shortcut, with
+  auto-connect. Expect it to stop when the screen locks *(unverified)*.
+- **Phone, real path:** a small native app on Pipecat's iOS SDK (it has a Daily
+  transport), exposed as an App Intent so the Action Button, a Shortcut, or Siri can
+  start a session.
+- **Mac:** a menu-bar app with a global hotkey. It is also the natural home of the
+  context broker, because macOS grants Accessibility and Screen Recording to a specific
+  app bundle; a script run from a terminal borrows the terminal's permissions.
+
+---
+
+## 4. Global application context (handoff section B)
+
+### 4.1 The access ladder
+
+Answer from the cheapest, most reliable tier that can answer. Climb only when it
+cannot.
+
+| Tier | Source | Needs | Good for | Limits |
+| --- | --- | --- | --- | --- |
+| 0. Memory | Kairos digests, Claude Mem (worker API on the Mac, Chroma Cloud off it) | Nothing | What was decided, what happened last week, anything when the Mac is off | Model-written summaries; not source of truth |
+| 1. Structured | Orca terminals, agent transcripts on disk, git, other apps' CLIs and APIs, MCP servers | Nothing from macOS | Live agent state, exact text, history | Only apps that expose something |
+| 2. Accessibility tree | Frontmost app, window title, focused element, visible and often off-screen text | Accessibility permission | Native apps, without scrolling | Reported to be sparse in Electron apps (Orca is one) *(unverified here)* |
+| 3. Capture plus vision | Any pixels | Screen Recording permission | Everything else | Reported 1 to 3 s against roughly 100 ms for tier 2, and costly per look *(vendor claim)* |
+| 4. Navigate | Scroll, raise a window, select an open tab | Tiers 2 or 3 | Content not currently shown | Side effects; see 4.3 |
+
+The scenarios in the handoff land as follows.
+
+| Scenario | Tier that answers it |
+| --- | --- |
+| What is happening in Orca across Claude and Codex | 1: `orca terminal list` and `read --screen`, plus transcripts. No screen reading. |
+| What did we decide about X in a project | 0: Claude Mem, with tier 1 git or transcripts to verify |
+| The same, from the phone, away from the Mac | 0 always; 1 through the broker when the Mac is awake |
+| Something visible in an app with no interface | 2, then 3 |
+| Conversations inside the ChatGPT app | Not investigated; assume 2 or 3 |
+
+### 4.2 Knowing what a question is about
+
+- **Focus snapshot.** Frontmost app and window title, the active Orca worktree and
+  terminal, and what changed in the last few minutes (repositories with new commits,
+  agent sessions with new output). Taken at session start and refreshed on change. It
+  feeds the system prompt and the new reader tier.
+- **Project registry.** One small table mapping a project to its repository paths, its
+  Claude Mem labels, and its Orca worktrees. The labels in Claude Mem are inconsistent
+  today (different capitalizations of one project, version numbers used as project
+  names), so "which project" cannot be read off any single source.
+- **Defaults.** At the Mac, an unqualified question means the focused thing. From the
+  phone, it means the most recently active thing. When that is still ambiguous, asking
+  is correct, and it is the `clarify` move the bandit already has.
+- **Say where it came from.** Every context answer names its source and its age ("from
+  the terminal, as of a minute ago", "from a session summary on Tuesday"). Tier 0
+  answers are summaries and should sound like it.
+
+### 4.3 Observe, navigate, modify
+
+| Class | Definition | Examples | Policy |
+| --- | --- | --- | --- |
+| Observe | No effect on any application's state | Reading files, read-only CLI verbs, Accessibility attribute reads, screenshots | Allowed within the allowlists |
+| Navigate | Changes view state only: what is shown, not what exists | Scrolling, raising a window, selecting a tab that is already open | Off by default; per-app; only when Dean is not at the Mac or asks for it; restore the view afterward |
+| Modify | Changes data or sends anything | Typing, clicking a control, writing a file, `orca terminal send` | Not implemented. No code path. |
+
+Two things make navigation less innocent than it looks. First, **it has side effects**:
+opening a channel or message marks it read, bringing a window forward steals focus,
+and scrolling triggers network loads. Second, **a click is the gateway to
+modification**: the same event that opens a conversation also presses Send. So the
+first version of navigation is scroll and raise only, with no clicks, and
+click-to-navigate is a later, per-app decision with named targets.
+
+Enforcement is structural, not behavioral. The broker has no function that types or
+clicks, CLI adapters carry a verb allowlist (`list`, `show`, `read`, `search`), and
+Orca is never started with `--grant-desktop-control`.
+
+---
+
+## 5. Remote Mac observation (handoff section C)
+
+| | A. Cloud agent, Mac broker dials out | B. Agent on the Mac mini | C. Fully local |
+| --- | --- | --- | --- |
+| How the phone reaches it | Same Railway API and Daily room as today | Railway mints the room; a worker on the Mac joins it | LAN or a private network only |
+| How the agent reaches context | Broker holds an outbound WebSocket to the API; tool calls are relayed | In-process function calls | In-process |
+| Mac asleep | Voice and tier 0 still work | Nothing works | Nothing works |
+| Change to Kairos | New broker endpoint and relay | A different session runner, which the manager already allows | New transport, local models |
+| What leaves the Mac | Filtered context, to the API and the model provider | Filtered context, to the model provider | Nothing |
+
+**Position.** A as the default, because it keeps what is deployed, works from the phone
+with no VPN and no open port, and degrades to memory-only instead of failing. Define
+the broker as a network service from the first line so that B and C remain deployment
+choices. Phase A below needs no decision: run the API locally with the broker
+in-process.
+
+What remote observation requires beyond that:
+
+- **A logged-in, awake session.** Capture and Accessibility need a GUI session. What a
+  headless or locked Mac mini returns on macOS 27 is *(unverified)* and is spike S5.
+  Keeping the Mac unlocked for this is a security trade, not a detail.
+- **Permissions.** Accessibility and Screen Recording for the broker's app bundle,
+  possibly Automation per app. The home-directory sources in tier 1 need none.
+- **A device identity.** The broker authenticates with a device-bound token, accepts
+  only named read-only tools (never a shell string), and logs every observation with
+  what was read and for which session.
+- **An indicator.** When the Mac is being observed remotely, the Mac shows it.
+
+---
+
+## 6. Unifying memory (handoff section E)
+
+**Position: federate for answers, import for evidence.**
+
+| Horizon | Owner | Reached at talk time by | Changes by |
+| --- | --- | --- | --- |
+| Working context, minutes to days | Nobody; it is live state | Broker tools and the focus snapshot | Not stored, except as tool events on the tape |
+| Project knowledge, weeks to months | Claude Mem | A search tool, verified against tier 1 when it matters | Claude Mem's own pipeline |
+| Personal model, months to years | Kairos | The memory block and narrative, as today | Scheduled re-derivation from the tape |
+| Knowledge state, months to years | Kairos (new, section 7) | A per-turn lookup that sets a gate input | Scheduled re-derivation from the tape |
+
+Why not one store. Claude Mem's observations are summaries written by other models
+(the store records which per row: hosted models for most, a local 9B model for some).
+Folding them into Kairos facts would be summarizing a summary, which standing rule 4
+forbids, and it would couple Kairos to a store whose schema is still being migrated.
+Queried live, they are useful and correctly labeled as secondary.
+
+What is worth importing is the part that is *not* a summary: the **verbatim prompts**.
+
+- Import `user_prompts` as tape rows with a `source` (claude, codex, cursor) next to
+  the existing voice rows. Rows carry stable origin ids and content hashes, so the
+  import can be idempotent and append-only.
+- `source` is a new dimension, not a fourth precision channel. A typed prompt is still
+  *stated*; what he did next is still *behavioral*.
+- Do not mix embedding spaces. Kairos uses `bge-small-en-v1.5`; the Chroma mirror uses
+  Chroma's default model. Both are 384-dimensional and not comparable. Re-embed on
+  import.
+- Typed prompts need their own extraction prompt and their own labeled eval set. The
+  current one is written for voice turns with moves and signals.
+
+How to keep improving without losing history. Rule 4 already protects history: nothing
+is edited, everything re-derives. What breaks is cost (finding 6). The fix that keeps
+the rule's intent is a **per-chunk extraction cache keyed by content hash**: a chunk of
+immutable tape is extracted once, and the merge, traits, and narrative still re-run
+over all cached extractions every night. Nothing is ever derived from a previous
+digest.
+
+---
+
+## 7. Longitudinal insight into cognition (handoff section F)
+
+### 7.1 Recognizing a question asked before
+
+```mermaid
+flowchart TD
+    TAPE[("Tape - voice turns and imported prompts")] --> PROBE["Probe extraction - is this information-seeking, and about what"]
+    PROBE --> LINK["Re-ask linking - nearest earlier probes beyond a time gap"]
+    LINK --> CLASS["Classification of each pair"]
+    CLASS --> ITEM["Knowledge items - concept, first learned, re-asks, last shown"]
+    ITEM --> MIRROR["Mirror cards with both tape excerpts"]
+    ITEM --> GATE["prior_exposure at talk time"]
+    GATE --> MOVE["Bandit chooses - answer, or hand the thinking back"]
+    MOVE --> TAPE
+    MIRROR -->|"confirm, contest, annotate"| ITEM
+```
+
+A **probe** is one information-seeking question. Most prompts to coding agents are
+instructions ("fix the test"), not probes, so the first step is a filter. Linking is
+embedding similarity against earlier probes more than a few days old, which is the same
+machinery as the fact merge.
+
+A linked pair is not yet a recall gap. It is one of five things:
+
+| Class | What it looks like | What it means |
+| --- | --- | --- |
+| Recall gap | Same question, same level, no reference to the earlier answer, a gap long enough to forget | The thing did not stick |
+| Deepening | The new question builds on the old answer or asks why instead of what | Learning, not forgetting |
+| Verification | Asked again soon, often in a different tool | Checking the model, not himself |
+| Context re-establishment | Re-explaining background to a fresh agent session | The tool's amnesia, not Dean's |
+| Operational lookup | Syntax, flags, things not worth memorizing | Nothing, unless Dean says it matters |
+
+The classifier is a structured-output call, and it will be noisy. So every claim is a
+hypothesis with both excerpts attached, the Mirror lets Dean confirm, contest, or
+annotate it ("not worth memorizing" becomes an exception), and nothing is asserted in
+conversation on one unconfirmed pair. Human-labeled pairs come first, before any
+pipeline (spike S6).
+
+### 7.2 Articulation and understanding
+
+| Signal | Exists today | Notes |
+| --- | --- | --- |
+| Filler rate, speech rate, response latency, as z-scores against Dean's own baselines | Yes, per voice turn | In `raw_features`; never aggregated over time |
+| Interpretation scatter (`u_evidence`) | Yes, per voice turn | How many distinct ways a model can read the utterance with no memory. Built as an uncertainty measure; it is also the most direct measure of how clearly something was said |
+| `rephrase` | Yes, within a session | Restating the previous turn |
+| Mid-turn pauses, completion confidence, terminal pitch and loudness | Designed in prototype 002 | Needs hands-free mode |
+| Restating after an agent misunderstood; clarifying rounds before an agent could act | No | Derivable from agent transcripts |
+
+### 7.3 What "improving" would mean
+
+- **Metrics are versioned and recomputed from the tape.** When a definition changes,
+  the whole history is recomputed under the new one, so a trend never compares two
+  different measurements.
+- **Baselines are per person and per topic.** Explaining a new domain is harder than a
+  familiar one; a raw trend would mostly track what he worked on.
+- **Regime changes reset baselines.** Prototype 002 already says this about the move
+  from push-to-talk to open mic.
+- **No claim below a minimum of evidence.** The trait layer already refuses to re-base
+  on fewer than three recent observations; the same rule applies here. With the current
+  voice volume, speech trends start with wide intervals and should say so.
+
+### 7.4 How it changes conversations and memory
+
+- **Memory.** Knowledge items are a new derived layer with the same rules as facts:
+  channel-split precision, tape click-through, replace on re-derivation, Mirror edits
+  replayed.
+- **Conversation.** When a live question matches an earlier probe, retrieval attaches
+  the date and the earlier answer, and the gate receives `prior_exposure`, in the same
+  way it receives `broken_commitment` today. The bandit then chooses: `comply` (answer,
+  noting it came up before), or `socratic` (ask what he remembers first). That choice,
+  priced per person and learned from what follows, is what the decision layer was built
+  for.
+- **The constitution already covers it.** Rule 3 requires a challenge to be grounded in
+  the record; a dated earlier question is that grounding. Rule 2 (hand the thinking
+  back) is the reason to do it. Rule 5 means "just tell me" closes the matter. Rule 1
+  means no progress report says he is improving unless the tape shows it.
+- **This is where finding 7 resolves.** Lookups go through the decision layer like any
+  other turn, because the choice between answering and prompting recall *is* the
+  self-improvement feature. If reader cost makes that too slow for plain lookups, the
+  fix is cheaper readers, not a bypass.
+
+---
+
+## 8. Boundaries and tradeoffs (handoff section G)
+
+**Latency.** The speech path keeps its budget only if context is fetched before the
+turn (focus snapshot), in parallel with the speculative read, or asynchronously.
+Nothing in tier 3 belongs on the speech path.
+
+**Reliability.** Each source reports health and freshness. A failed source degrades the
+answer down the ladder and says so; it never produces a confident answer from stale
+memory. Orca's disabled search index is the first example: the adapter has to detect
+`unavailable` rather than report "nothing found".
+
+**Privacy.** Today audio goes to Daily and Deepgram, text to the model provider through
+OpenRouter, replies to ElevenLabs, the tape to Railway, and Claude Mem to Chroma Cloud.
+Screen and terminal context would join the text going to the model provider. Terminals
+show secrets, and work projects can involve other people's data. Controls: per-app
+and per-path allowlists, secret redaction in the broker before anything leaves, a
+private mode, no stored screenshots by default (keep extracted text and a hash), and
+the audit log.
+
+**Read-only is not the same as safe.** Observed content (a web page, terminal output,
+an agent transcript) is untrusted text placed in front of a model that also holds
+private context and can call a web-research tool. That is the full set of conditions
+for injected text to exfiltrate data through a search query. Mitigations: observed
+content is always framed as data, research queries are built from Dean's utterance and
+never from observed content, and the research worker does not receive private context
+unless he asked for that combination.
+
+**Observation versus control.** Section 4.3. The boundary is the absence of code, plus
+allowlists.
+
+**Local versus remote.** Section 5. The broker must be local; everything else is a
+choice.
+
+**Cost.** Not measured. Three multipliers are known from the code: reader calls on
+every turn (several paraphrases per memory tier, plus a stakes call, plus re-reads
+under prototype 002), vision calls per look in tier 3, and the nightly extraction once
+prompts are imported. Per-call tokens and latency should be logged before any of this
+is scaled; the project rules already require it.
+
+**Extensibility.** One source interface: an id, the tiers it supports, tool schemas
+defined in Pydantic, a health check, and an optional contribution to the focus
+snapshot. Pipecat ships an MCP client, so a source that already has an MCP server needs
+no adapter, and the broker can expose its own tools over MCP so that Claude Code and
+Codex see the same context Kairos does. Whether MCP or a plain WebSocket carries the
+reverse connection in topology A is open.
+
+**Open source.** The repository is private on GitHub today, with an MIT license file.
+The code can be open while the voice path depends on four paid services; the local
+services Pipecat ships are the route to a version anyone can run.
+
+---
+
+## 9. What was not verified
+
+- Production tape volume. Only the local dev database was counted.
+- Any behavior on macOS 27: permission re-prompt cadence, capture while locked or
+  headless.
+- Accessibility-tree coverage in the apps Dean uses. The Electron claim and the
+  100 ms versus 1 to 3 s figures come from developer write-ups.
+- How a late async result interacts with `DecisionProcessor`'s held frame. The Pipecat
+  behavior is documented; it was not run against Kairos.
+- Whether enabling Orca's search index covers sessions not started through Orca.
+- Why Claude Mem has Codex sessions while its Codex transcript-ingestion setting is
+  off, and why Cursor sessions stop on 2026-10-08.
+- Whether the ChatGPT desktop app exposes anything readable.
+- Latency figures are single samples.
+- Whether the current Clicky app is closed source.
+
+---
+
+## 10. Spikes
+
+Each is small, and each retires one uncertainty before anything is built on it.
+
+| Id | Question | How | Decides |
+| --- | --- | --- | --- |
+| S1 | Does a late tool result run inference on a stale playbook, and where can a decision be inserted? | One async tool in a local session, with the decision layer slowed | The design of `async_result` |
+| S2 | Can Orca alone answer "what is this agent doing"? | `terminal read --screen` on live terminals; enable the search index and retest | How much of the flagship scenario tier 1 covers |
+| S3 | Is Claude Mem good enough to answer project questions by voice? | 20 real questions through the worker API and through Chroma Cloud; score relevance and latency | Whether tier 0 needs a re-ranker or a project brief |
+| S4 | Which of Dean's apps have a usable Accessibility tree? | Dump the tree for each | Which apps need tier 3 |
+| S5 | What does capture return on a locked or headless Mac mini? | Try it | Whether remote screen reading is viable at all |
+| S6 | Is there a recall-gap signal in the prompts that already exist? | Embed the 10,137 prompts, pair near-duplicates more than three days apart, hand-label 50 pairs into the five classes | Whether section 7 is worth building, and the first eval set |
+| S7 | Does a Shortcut-launched web session survive a locked phone? | Try it | Whether the native iOS client is needed early |
+
+S6 is the cheapest high-value one: it runs offline, today, on data that already exists.
+
+---
+
+## 11. Phases
+
+```mermaid
+graph TD
+    subgraph PA ["Phase A - Context without screens"]
+        G1["G1 Tools on the speech path, async policy, decision kinds"]
+        G2["G2 Context broker v0 in-process - Claude Mem, Orca, transcripts, git"]
+        G3["G3 Focus snapshot, project registry, context reader tier"]
+        G4["G4 Tool events on the tape"]
+    end
+
+    subgraph PB ["Phase B - Conversation quality"]
+        G5["G5 Prototype 002 - hands-free, silence as a move"]
+        G6["G6 Task ledger and slow workers"]
+    end
+
+    subgraph PC ["Phase C - Global reach"]
+        G7["G7 Broker reverse connection, device identity, audit log"]
+        G8["G8 Mac menu-bar client with hotkey"]
+        G9["G9 Phone - Shortcut first, native later"]
+    end
+
+    subgraph PD ["Phase D - Screens"]
+        G10["G10 Accessibility-tree source"]
+        G11["G11 Capture plus vision fallback"]
+        G12["G12 Navigation under policy"]
+    end
+
+    subgraph PE ["Phase E - Memory"]
+        G13["G13 Scheduled derivation - the digest half of N17"]
+        G14["G14 Prompt import and per-chunk extraction cache"]
+    end
+
+    subgraph PF ["Phase F - Cognition"]
+        G15["G15 Probes, re-ask linking, labeled evals"]
+        G16["G16 Knowledge items and Mirror cards"]
+        G17["G17 prior_exposure gate input and articulation trends"]
+    end
+
+    G1 --> G2
+    G1 --> G4
+    G2 --> G3
+    G1 --> G6
+    G2 --> G7
+    G7 --> G8
+    G7 --> G9
+    G8 --> G10
+    G10 --> G11
+    G11 --> G12
+    G13 --> G14
+    G14 --> G15
+    G15 --> G16
+    G16 --> G17
+    G4 --> G16
+```
+
+Milestones:
+
+- **A — It answers from context.** From the browser, ask what the agent in a named Orca
+  worktree is doing and what was decided about a topic last week. The answer is correct
+  and names its source and age.
+- **C — From anywhere.** The same two questions from the phone, away from the Mac.
+- **F — It notices.** The Mirror shows a re-asked topic with both excerpts, and
+  confirming it changes how Kairos handles that topic next time.
+
+Phases A and E do not depend on each other and neither needs a macOS permission or a
+native app. Phase A addresses the first pain in the handoff (finding things) at the
+lowest risk. Phase F is blocked on E, and E is blocked on the schedule that MVP-PLAN
+already calls N17.
+
+---
+
+## 12. Decisions for Dean
+
+1. **Topology.** Cloud agent with a Mac broker (recommended), or agent on the Mac mini.
+2. **Scope of the decision layer.** Every turn goes through it, lookups included
+   (recommended), or lookups bypass it.
+3. **Navigation.** Scroll and raise only (recommended), or click-to-navigate for named
+   apps.
+4. **What may leave the Mac.** Which apps, paths, and projects are observable, and
+   whether any project is excluded outright.
+5. **Prompts as tape.** Import all of Claude Mem's prompts, selected projects, or none.
+6. **Who decides what is worth remembering.** A Mirror annotation per topic
+   (recommended), or a rule.
+7. **The Mac client.** New Swift app, or start from Clicky's MIT code.
+8. **Order against existing work.** The night shift and the Laya and preference-study
+   plans compete for the same time; Phase F depends on part of the night shift.
+9. **When the repository goes public.**
+
+---
+
+## Sources
+
+- Pipecat function calling, async calls and intermediate results:
+  https://github.com/pipecat-ai/docs/blob/main/pipecat/learn/function-calling.mdx
+- Pipecat iOS client and transports:
+  https://github.com/pipecat-ai/docs/blob/main/api-reference/client/ios/overview.mdx
+- Clicky, original repository: https://github.com/farzaa/clicky
+- Clicky, note on newer work being private: https://github.com/R44VC0RP/clicky
+- Clicky 2 listing: https://www.producthunt.com/products/clicky-2
+- Accessibility tree versus screenshots: https://github.com/bambushu/screenread
+- Accessibility API coverage notes:
+  https://jorvik-software.pages.dev/notes/2026/04/07/the-accessibility-api-is-underrated
+- ScreenCaptureKit: https://developer.apple.com/documentation/screencapturekit.md
