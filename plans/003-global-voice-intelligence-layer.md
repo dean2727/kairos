@@ -1,11 +1,12 @@
 ---
 plan_id: "003"
 title: "Kairos as a global, read-only voice intelligence layer"
-status: "exploration — nothing here is implemented or selected"
+status: "exploration — nothing here is implemented; two decisions are recorded in section 12"
 as_of: "2026-11-21"
 source_commit: "b81d65d"
 touches_live_path: "no — document only"
 answers: "the Global Voice Intelligence Layer handoff, sections A to G"
+revised: "2026-11-21 — conversation intentions and the answer-first rule (3.4, 4.4, 7, 9 to 12)"
 ---
 
 # Plan 003: Kairos as a global, read-only voice intelligence layer
@@ -14,8 +15,8 @@ answers: "the Global Voice Intelligence Layer handoff, sections A to G"
 Kairos into a global, deeply personalized, read-only voice layer that understands
 Dean's work across applications and helps him improve how he thinks over time?
 
-**Short answer.** Six things, in dependency order. None exists today. The first three
-are mostly plumbing; the last three are design.
+**Short answer.** Seven things, in dependency order. None exists today. The first three
+are mostly plumbing; the last four are design.
 
 1. **The voice model can call tools, and slow tools do not hold the conversation.**
    Today the main model has no tools at all.
@@ -30,6 +31,9 @@ are mostly plumbing; the last three are design.
    knowledge-state layer is derived under the same provenance rules as facts and traits.
 6. **Read-only is enforced by construction, and observed content is treated as
    untrusted input.** A system that cannot write can still leak.
+7. **Kairos infers what the conversation is for, and never trades the answer for the
+   lesson.** In the moment the answer wins; the improving happens later, on what
+   recurs, when there is slack.
 
 **How this was investigated.** The code on `main` was read directly: all of
 `api/kairos/agent/` and `api/kairos/memory/`, the decision orchestrator, the models,
@@ -255,6 +259,72 @@ The agent's location is already independent of the client's: both dial out to Da
   context broker, because macOS grants Accessibility and Screen Recording to a specific
   app bundle; a script run from a terminal borrows the terminal's permissions.
 
+### 3.4 What the conversation is for
+
+Added on 2026-11-21, after the first version of this plan. Dean goes into a
+conversation with an intention, and expects a different kind of response for each. Two
+things are decided (section 12): the intention is **inferred, never picked from a
+menu**, and **in the moment the answer wins**.
+
+| Intention | Kairos's job | Context it needs | What it leaves on the tape |
+| --- | --- | --- | --- |
+| Answer me. A status check or a lookup, usually in a rush. The most frequent. | Answer, briefly | One live source, such as an Orca terminal | The tool event |
+| Debrief me to the next step. What an agent did, at the level needed to run the next session. | Supply, then check the next step (section 4.4) | Git, agent transcripts, Claude Mem | What he was told, and his next-step statement |
+| Let me think out loud. | Follow: stay quiet, ask only at a real fork | None beyond memory | A handoff, if he asks for one |
+| Rehearse. An upcoming pitch, meeting, or conversation. | Play the counterpart | Calendar and notes on the people | Parked, see below |
+
+Decision sparring, a recall check, and reflection over weeks were also named. They are
+not designed here.
+
+**An intention is a belief, not a mode.** It is held per session, updated every turn,
+and biases the per-turn decision instead of replacing it. A ramble becomes a decision
+the moment he lands on one, and a locked mode would keep Kairos quiet when he wants an
+opinion. Correcting it is an ordinary sentence ("no, just tell me"), never a setting.
+
+**Evidence, cheapest first.**
+
+- Before he speaks: device, time of day, and the focus snapshot (an agent session that
+  just finished, a terminal waiting on him). The context broker is the best evidence of
+  why he opened the conversation, not only a way to answer it.
+- As he speaks: a long uninterrupted turn against short questions, filler rate, speech
+  rate. These features already exist per turn.
+- The intention read is a reader like the others, measured around the model and never
+  asked of it (standing rule 5), and it needs its own human-labeled examples first.
+  His corrections are free labels.
+
+**Time pressure is a gate input, and it defaults to "in a bind".**
+
+- Dean's own account is that he is in a rush more often than not. Wrongly assuming a
+  bind costs one missed lesson. Wrongly assuming slack costs him time he does not have.
+- Under time pressure `socratic` leaves the feasible set. `clarify` stays, because a
+  real fork still has to be asked about; the context reader tier (3.2) is what removes
+  the false forks.
+- Slack needs positive evidence: he says so, or he is thinking out loud away from the
+  Mac with no agent session waiting on him.
+- The gate has no such input today. Its context is stakes, `broken_commitment`,
+  `has_stated_history`, and `challenge_rejected`
+  ([gate.py](../api/kairos/decision/gate.py)).
+
+**Against the constitution.** The constitution is edited by human hands only, so this
+plan proposes a gate rule and leaves the wording to Dean (section 12).
+
+- Rule 5 already forbids withholding relevant information to steer an outcome, which
+  is what holding back an answer from someone in a bind would be.
+- Rule 2 hands the thinking back "when the user can do the thinking". Under time
+  pressure that condition is not met.
+- **One existing exception stands.** On a high-stakes turn with a broken commitment,
+  the rule 1 gate removes `comply`. `show_reasoning` stays feasible, so an answer is
+  still reachable, but `push_back` is in the draw too. This plan does not change that.
+
+**A misread is evidence about the read, not about Dean.** If Kairos hands the thinking
+back because it misjudged the intention, his "just tell me" must not be derived into a
+fact about how he takes challenge. The intention belief and the time-pressure value
+are written on the trace row so that derivation can tell the two apart.
+
+**Parked.** Rehearsal needs two things this plan does not cover: calendar and meeting
+sources, and a marker on role-played turns so that derivation does not read a
+simulated counterpart's challenge as Kairos's own.
+
 ---
 
 ## 4. Global application context (handoff section B)
@@ -287,7 +357,7 @@ The scenarios in the handoff land as follows.
 - **Focus snapshot.** Frontmost app and window title, the active Orca worktree and
   terminal, and what changed in the last few minutes (repositories with new commits,
   agent sessions with new output). Taken at session start and refreshed on change. It
-  feeds the system prompt and the new reader tier.
+  feeds the system prompt, the new reader tier, and the intention read (section 3.4).
 - **Project registry.** One small table mapping a project to its repository paths, its
   Claude Mem labels, and its Orca worktrees. The labels in Claude Mem are inconsistent
   today (different capitalizations of one project, version numbers used as project
@@ -317,6 +387,28 @@ click-to-navigate is a later, per-app decision with named targets.
 Enforcement is structural, not behavioral. The broker has no function that types or
 clicks, CLI adapters carry a verb allowlist (`list`, `show`, `read`, `search`), and
 Orca is never started with `--grant-desktop-control`.
+
+### 4.4 The debrief
+
+The second most common use (section 3.4): Dean talks over what an agent worked on, so
+that his understanding is good enough to run the next session and he knows what to do
+next.
+
+- **What happened comes from tier 1.** Git log and diffs, and the agent transcript.
+  Claude Mem's summaries supply the why and the decisions, labeled as summaries. A
+  claim about what an agent did is checked against git or the transcript before it is
+  spoken, because a debrief built on Claude Mem alone is a summary of summaries.
+- **Shape.** What changed, what that means for the next step, and what is unresolved
+  or unverified. Spoken, so three things at most before he steers.
+- **"Dumb it down" needs a baseline.** Simplifying for Dean specifically means knowing
+  what he already understands, which is the knowledge state in section 7. Until that
+  exists the debrief simplifies generically, as any assistant would.
+- **It ends with his next instruction.** He says, in his own words, what he would tell
+  the agent next. Kairos checks that against what happened and flags only what is
+  wrong or missing. He needs that prompt anyway, so the retrieval practice costs no
+  extra time.
+- **Still read-only.** Kairos speaks or shows the checked instruction. It does not
+  send it; `orca terminal send` stays outside the allowlist.
 
 ---
 
@@ -401,8 +493,10 @@ flowchart TD
     CLASS --> ITEM["Knowledge items - concept, first learned, re-asks, last shown"]
     ITEM --> MIRROR["Mirror cards with both tape excerpts"]
     ITEM --> GATE["prior_exposure at talk time"]
-    GATE --> MOVE["Bandit chooses - answer, or hand the thinking back"]
+    GATE --> MOVE["Answer, and say it came up before"]
+    ITEM --> LATER["Recall check later - recurring items only, when there is slack"]
     MOVE --> TAPE
+    LATER --> TAPE
     MIRROR -->|"confirm, contest, annotate"| ITEM
 ```
 
@@ -449,6 +543,11 @@ pipeline (spike S6).
 - **No claim below a minimum of evidence.** The trait layer already refuses to re-base
   on fewer than three recent observations; the same rule applies here. With the current
   voice volume, speech trends start with wide intervals and should say so.
+- **The claims are limited to what the tape can show.** Three measures follow from how
+  Dean actually uses this (section 3.4): fewer repeat questions per topic, shorter
+  debriefs on a project he keeps returning to, and next-step statements that need fewer
+  corrections (section 4.4). "A better thinker in general" is not something this
+  system could demonstrate, and it should not say so.
 
 ### 7.4 How it changes conversations and memory
 
@@ -457,18 +556,29 @@ pipeline (spike S6).
   replayed.
 - **Conversation.** When a live question matches an earlier probe, retrieval attaches
   the date and the earlier answer, and the gate receives `prior_exposure`, in the same
-  way it receives `broken_commitment` today. The bandit then chooses: `comply` (answer,
-  noting it came up before), or `socratic` (ask what he remembers first). That choice,
-  priced per person and learned from what follows, is what the decision layer was built
-  for.
+  way it receives `broken_commitment` today. **A repeat question is always answered**,
+  noting that it came up before (decided 2026-11-21; the first version of this plan
+  let the bandit choose between answering and asking what he remembers, which could
+  withhold an answer from someone in a bind).
+- **Recall goes into slack, not into the question.** Asking what he remembers first
+  (`socratic`) needs three things together: prior exposure, a recurrence count above a
+  configured threshold, and no time pressure (section 3.4). Something asked once is not
+  worth his time. Something asked four times is where being told is not sticking, and
+  fixing it saves the fifth ask. The other route is the next-instruction step at the
+  end of a debrief (section 4.4), which needs no slack at all.
+- **Nothing new has to be logged for this.** The tape already stores every answer, and
+  tool events add what was looked up, so "told this on that date" is derived, not
+  recorded separately (standing rule 4).
 - **The constitution already covers it.** Rule 3 requires a challenge to be grounded in
-  the record; a dated earlier question is that grounding. Rule 2 (hand the thinking
-  back) is the reason to do it. Rule 5 means "just tell me" closes the matter. Rule 1
-  means no progress report says he is improving unless the tape shows it.
-- **This is where finding 7 resolves.** Lookups go through the decision layer like any
-  other turn, because the choice between answering and prompting recall *is* the
-  self-improvement feature. If reader cost makes that too slow for plain lookups, the
-  fix is cheaper readers, not a bypass.
+  the record; a dated earlier question is that grounding. Rule 2 hands the thinking
+  back when he can do the thinking, which is the reason to do it when there is slack.
+  Rule 5 means "just tell me" closes the matter, and that he should rarely have to say
+  it. Rule 1 means no progress report says he is improving unless the tape shows it.
+- **This is where finding 7 resolves.** The answer and the lesson are separated in
+  time instead of competing for the same turn. Lookups still go through the decision
+  layer, because that layer is what measures time pressure and intention and writes
+  the trace. On a rushed lookup its job is to get out of the way, so the latency it
+  adds matters more than the first version of this plan allowed (spike S8, decision 2).
 
 ---
 
@@ -539,6 +649,12 @@ services Pipecat ships are the route to a version anyone can run.
 - Whether the ChatGPT desktop app exposes anything readable.
 - Latency figures are single samples.
 - Whether the current Clicky app is closed source.
+- Whether Orca exposes that a terminal is waiting on Dean's input, which section 3.4
+  uses as evidence of a bind.
+- Whether Dean's conversations actually fall into the intentions in section 3.4. They
+  come from his own description. Claude Mem's prompts are typed instructions to coding
+  agents; the freeform thinking happens in voice tools that were not inspected.
+- How a "just tell me" after a `socratic` turn is recorded and derived today.
 
 ---
 
@@ -555,6 +671,7 @@ Each is small, and each retires one uncertainty before anything is built on it.
 | S5 | What does capture return on a locked or headless Mac mini? | Try it | Whether remote screen reading is viable at all |
 | S6 | Is there a recall-gap signal in the prompts that already exist? | Embed the 10,137 prompts, pair near-duplicates more than three days apart, hand-label 50 pairs into the five classes | Whether section 7 is worth building, and the first eval set |
 | S7 | Does a Shortcut-launched web session survive a locked phone? | Try it | Whether the native iOS client is needed early |
+| S8 | How much does the decision layer add to a plain lookup? | Time 20 status questions with the readers on and off | Decision 2: cheaper readers, or a fast path |
 
 S6 is the cheapest high-value one: it runs offline, today, on data that already exists.
 
@@ -569,11 +686,14 @@ graph TD
         G2["G2 Context broker v0 in-process - Claude Mem, Orca, transcripts, git"]
         G3["G3 Focus snapshot, project registry, context reader tier"]
         G4["G4 Tool events on the tape"]
+        G18["G18 Time-pressure gate input, defaulting to in a bind"]
+        G19["G19 Debrief flow ending in the next instruction"]
     end
 
     subgraph PB ["Phase B - Conversation quality"]
         G5["G5 Prototype 002 - hands-free, silence as a move"]
         G6["G6 Task ledger and slow workers"]
+        G20["G20 Intention reader with labeled examples"]
     end
 
     subgraph PC ["Phase C - Global reach"]
@@ -614,29 +734,50 @@ graph TD
     G15 --> G16
     G16 --> G17
     G4 --> G16
+    G1 --> G18
+    G2 --> G19
+    G3 --> G20
+    G18 --> G20
+    G18 --> G17
 ```
 
 Milestones:
 
 - **A — It answers from context.** From the browser, ask what the agent in a named Orca
   worktree is doing and what was decided about a topic last week. The answer is correct
-  and names its source and age.
-- **C — From anywhere.** The same two questions from the phone, away from the Mac.
+  and names its source and age. Then ask to be caught up on what an agent did in a
+  named worktree since yesterday: the debrief names its sources, and ends with Dean
+  stating the next instruction and Kairos flagging what he missed. No turn in either
+  test withholds an answer.
+- **C — From anywhere.** The same questions from the phone, away from the Mac.
 - **F — It notices.** The Mirror shows a re-asked topic with both excerpts, and
   confirming it changes how Kairos handles that topic next time.
 
 Phases A and E do not depend on each other and neither needs a macOS permission or a
 native app. Phase A addresses the first pain in the handoff (finding things) at the
-lowest risk. Phase F is blocked on E, and E is blocked on the schedule that MVP-PLAN
-already calls N17.
+lowest risk, and it covers both of Dean's most common uses: being answered and being
+debriefed. Answer-first needs no inference in Phase A, because time pressure simply
+defaults to on; reading intention and slack comes with G20. Phase F is blocked on E,
+and E is blocked on the schedule that MVP-PLAN already calls N17.
 
 ---
 
 ## 12. Decisions for Dean
 
+Decided on 2026-11-21:
+
+- **Intention is inferred.** Kairos works out what the conversation is for; Dean never
+  picks it from a menu (section 3.4).
+- **In the moment, the answer wins.** A repeat question is answered. Handing the
+  thinking back waits for recurrence and slack (sections 3.4 and 7.4).
+
+Still open:
+
 1. **Topology.** Cloud agent with a Mac broker (recommended), or agent on the Mac mini.
 2. **Scope of the decision layer.** Every turn goes through it, lookups included
-   (recommended), or lookups bypass it.
+   (recommended, because it is what reads time pressure and intention), or plain
+   lookups take a fast path. Rushed lookups are the main use, so spike S8 should be
+   measured before this is settled.
 3. **Navigation.** Scroll and raise only (recommended), or click-to-navigate for named
    apps.
 4. **What may leave the Mac.** Which apps, paths, and projects are observable, and
@@ -648,6 +789,17 @@ already calls N17.
 8. **Order against existing work.** The night shift and the Laya and preference-study
    plans compete for the same time; Phase F depends on part of the night shift.
 9. **When the repository goes public.**
+10. **Constitution wording.** Answer-first as a gate rule anchored to the existing
+    rule 5 (recommended), or a new sentence in the constitution, which only Dean
+    writes.
+11. **The rule 1 exception.** On a high-stakes turn with a broken commitment, `comply`
+    stays removed even in a bind (recommended, it is what the constitution says
+    today), or time pressure relaxes it.
+12. **May Kairos start a conversation.** For example, offering a debrief when an agent
+    finishes. Speaking first is still read-only, but it is a different product. Not
+    designed here.
+13. **Rehearsal.** Parked (section 3.4). It needs calendar and meeting sources and a
+    marker for role-played turns.
 
 ---
 
