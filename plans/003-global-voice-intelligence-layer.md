@@ -6,7 +6,7 @@ as_of: "2026-11-21"
 source_commit: "b81d65d"
 touches_live_path: "no — document only"
 answers: "the Global Voice Intelligence Layer handoff, sections A to G"
-revised: "2026-11-21 — conversation intentions and the answer-first rule (3.4, 4.4, 7, 9 to 12)"
+revised: "2026-11-21 — conversation intentions and the answer-first rule (3.4, 4.4, 7, 9 to 12); 2026-11-24 — S1 decision, S2 results, spike status (3.2, 7.4, 10.1, 12)"
 ---
 
 # Plan 003: Kairos as a global, read-only voice intelligence layer
@@ -90,7 +90,7 @@ two web searches covered Clicky and macOS screen access. Anything marked
 | --- | --- | --- |
 | Claude Mem 13.14.0 | A local SQLite store with full-text indexes, a worker HTTP API on `localhost:37701` (search, timeline, recent context, prompts, observations, summaries), and a mirror in Chroma Cloud. It holds 990 sessions (237 Claude, 103 Codex since 2026-09-09, 650 Cursor through 2026-10-08), 11,568 observations, 1,901 session summaries, and **10,137 verbatim user prompts** with timestamps. | The summaries answer "what was decided". The prompts are a second tape: a timestamped record of what Dean asked, in his own words. |
 | Chroma Cloud path | [memory_search.py](../.cursor/scripts/memory_search.py) already queries the mirror from a machine that is not the Mac. | Memory stays reachable when the Mac is off. |
-| Orca 1.4.262 | `orca terminal list` returns 11 live terminals with worktree path, branch, title, and preview. `orca terminal read --screen --json` returns the rendered screen. `orca serve` runs headless with pairing codes. `orca search` (full text over agent sessions) exists but **its index is disabled on this machine**, so it returns nothing. | A structured, scriptable read path for the flagship scenario. Write verbs exist too (`terminal send`, `--grant-desktop-control`), so read-only has to be enforced by us. |
+| Orca 1.4.262 | `orca terminal list` returns 11 live terminals with worktree path, branch, title, and preview. `orca terminal read --screen --json` returns the rendered screen. `orca serve` runs headless with pairing codes. `orca search` (full text over agent sessions) returned nothing on 2026-11-21 because its index was disabled; **by 2026-11-24 the index was enabled with 567 entries** (spike S2, section 10). | A structured, scriptable read path for the flagship scenario. Write verbs exist too (`terminal send`, `--grant-desktop-control`), so read-only has to be enforced by us. |
 | Agent transcripts | Claude Code sessions as JSONL under `~/.claude/projects`, Codex sessions under `~/.codex/sessions`. | Verbatim source of truth behind Claude Mem's summaries. |
 | Clicky | `HeyClicky.app` is installed. The original repository is MIT-licensed (a push-to-talk desktop companion on Claude, AssemblyAI, and ElevenLabs); newer work appears to be closed. | A reference for the Mac shell (hotkey and overlay), not for the architecture. |
 | Hardware | Mac mini, Apple M6, 24 GB, macOS 27.2.1, Ollama with local models. | Always-on host; a fully local voice stack is plausible. |
@@ -235,8 +235,16 @@ updates before the final one. What Kairos has to add is policy.
   search going", attribute a late result to the right request, and cancel by voice.
 - **A third decision point.** Prototype 002 adds `decision_kind` with `utterance` and
   `silence_checkpoint`. Add `async_result`: when a result lands, the decision layer
-  installs a neutral reporting playbook (or draws from a small feasible set) before
-  inference runs, and writes a trace row. This closes finding 4.
+  installs a neutral reporting playbook before inference runs, and writes a trace row.
+  **The result is always reported directly; no move is drawn for it** (decided
+  2026-11-24). This closes finding 4.
+- **The wait is where the behavioral choice goes.** A fourth kind, `while_waiting`,
+  covers the time between starting a slow lookup and its result (decided 2026-11-24).
+  The default is a short acknowledgment. When the question matches something he asked
+  before (`prior_exposure`, section 7.4), Kairos may instead ask what he remembers
+  while the search runs. The answer still arrives when it is ready, whether or not he
+  replied, so nothing is withheld and no time is added. Quick lookups of about a
+  second have no wait to use, so this applies to slow ones only.
 - **Tool events on the tape.** One row per tool call: which trace, which tool, which
   source and tier, a pointer to the result, latency. This closes finding 5 and is what
   later lets a knowledge claim click through to its evidence.
@@ -564,8 +572,11 @@ pipeline (spike S6).
   (`socratic`) needs three things together: prior exposure, a recurrence count above a
   configured threshold, and no time pressure (section 3.4). Something asked once is not
   worth his time. Something asked four times is where being told is not sticking, and
-  fixing it saves the fifth ask. The other route is the next-instruction step at the
-  end of a debrief (section 4.4), which needs no slack at all.
+  fixing it saves the fifth ask. Two other routes need no slack at all: the
+  next-instruction step at the end of a debrief (section 4.4), and the wait during a
+  slow lookup (`while_waiting`, section 3.2), where a recall prompt fills time he
+  would spend waiting anyway. Whether the wait-time prompt also needs the recurrence
+  threshold, or fires on any prior exposure, is open (section 12).
 - **Nothing new has to be logged for this.** The tape already stores every answer, and
   tool events add what was looked up, so "told this on that date" is derived, not
   recorded separately (standing rule 4).
@@ -590,8 +601,9 @@ Nothing in tier 3 belongs on the speech path.
 
 **Reliability.** Each source reports health and freshness. A failed source degrades the
 answer down the ladder and says so; it never produces a confident answer from stale
-memory. Orca's disabled search index is the first example: the adapter has to detect
-`unavailable` rather than report "nothing found".
+memory. Orca's search index is the first example: it was disabled on 2026-11-21 and
+enabled three days later, so the adapter has to detect `unavailable` rather than
+report "nothing found".
 
 **Privacy.** Today audio goes to Daily and Deepgram, text to the model provider through
 OpenRouter, replies to ElevenLabs, the tape to Railway, and Claude Mem to Chroma Cloud.
@@ -643,14 +655,15 @@ services Pipecat ships are the route to a version anyone can run.
   100 ms versus 1 to 3 s figures come from developer write-ups.
 - How a late async result interacts with `DecisionProcessor`'s held frame. The Pipecat
   behavior is documented; it was not run against Kairos.
-- Whether enabling Orca's search index covers sessions not started through Orca.
+- Claude Code's "working" marker on an Orca screen. Spike S2 saw only idle Claude
+  sessions.
+- Why Orca's index holds 61 of 313 Claude transcript files (the 252 subagent
+  transcripts are absent) and searchable records for 109 of 190 Codex entries.
 - Why Claude Mem has Codex sessions while its Codex transcript-ingestion setting is
   off, and why Cursor sessions stop on 2026-10-08.
 - Whether the ChatGPT desktop app exposes anything readable.
 - Latency figures are single samples.
 - Whether the current Clicky app is closed source.
-- Whether Orca exposes that a terminal is waiting on Dean's input, which section 3.4
-  uses as evidence of a bind.
 - Whether Dean's conversations actually fall into the intentions in section 3.4. They
   come from his own description. Claude Mem's prompts are typed instructions to coding
   agents; the freeform thinking happens in voice tools that were not inspected.
@@ -674,6 +687,45 @@ Each is small, and each retires one uncertainty before anything is built on it.
 | S8 | How much does the decision layer add to a plain lookup? | Time 20 status questions with the readers on and off | Decision 2: cheaper readers, or a fast path |
 
 S6 is the cheapest high-value one: it runs offline, today, on data that already exists.
+
+### 10.1 Status on 2026-11-24
+
+| Id | Status | What is left |
+| --- | --- | --- |
+| S1 | Design decided, mechanism untested | Dean decided what should happen (section 3.2). Still to run: confirm that a late result can be given the reporting playbook before inference, and that a `while_waiting` prompt does not collide with the result arriving mid-sentence |
+| S2 | **Done**, one gap | Claude's working marker |
+| S3 | Open | All of it. Gates the debrief and "what did we decide" |
+| S4 | Open | Not needed until Phase D |
+| S5 | Open | Not needed until Phase D |
+| S6 | Open | All of it. Gates section 7, and now also how often a `while_waiting` recall prompt would fire |
+| S7 | Open | Not needed until Phase C |
+| S8 | Open | All of it. Gates decision 2 |
+
+**S2 results** (run by Codex through the Orca CLI, read-only):
+
+- **Status check: yes, from Orca alone.** Eight terminals were read in 0.10 to 0.26 s
+  each. Agent, current task, and state were identifiable on every screen.
+- **Working or waiting: yes.** Codex 0.170.0 shows `Working (29s, esc to interrupt)`
+  while active. Its input prompt stays visible during work, so a visible prompt does
+  not mean idle: check for the working marker first, match it loosely because the text
+  can change between versions, and say "unclear" when neither is recognisable.
+- **Did it finish, and what happened: not from the screen.** Two of three idle Claude
+  sessions had an unclear outcome because the final reply had scrolled away, and a
+  reported commit or merge cannot be confirmed from a screen. The debrief needs
+  transcripts and git, as section 4.4 says.
+- **Search finds the session, not the answer.** It is a keyword match: one of three
+  topic queries matched a single unrelated word.
+- **The index covers sessions started outside Orca.** It indexes the Claude, Codex,
+  Cursor, and OpenCode transcript folders directly. Nine of ten sampled sessions were
+  found, including desktop-app sessions for both agents.
+- **Forked sessions share messages.** The one miss was a message returned under a
+  fork's session id instead of the original's. A fork and its original have to be
+  treated as one conversation.
+- **No secrets were visible**, on one sample of eight mostly idle screens. Redaction
+  is still required.
+
+**What to do next, in order:** S3 and S8 (both gate Phase A, both can run now), the
+rest of S1 once the first async tool exists, then S6.
 
 ---
 
@@ -771,6 +823,13 @@ Decided on 2026-11-21:
 - **In the moment, the answer wins.** A repeat question is answered. Handing the
   thinking back waits for recurrence and slack (sections 3.4 and 7.4).
 
+Decided on 2026-11-24:
+
+- **A lookup result is answered directly.** No move is drawn when it lands
+  (section 3.2).
+- **The wait is the place for the behavioral choice.** While a slow lookup runs,
+  Kairos may test recall on something he has asked before (sections 3.2 and 7.4).
+
 Still open:
 
 1. **Topology.** Cloud agent with a Mac broker (recommended), or agent on the Mac mini.
@@ -800,6 +859,10 @@ Still open:
     designed here.
 13. **Rehearsal.** Parked (section 3.4). It needs calendar and meeting sources and a
     marker for role-played turns.
+14. **When the wait-time recall prompt fires.** On any earlier ask of the same thing,
+    or only past the recurrence threshold (recommended, so that it stays rare). And
+    whether it fires when he is in a bind: it costs no time, but it does ask for
+    attention.
 
 ---
 
