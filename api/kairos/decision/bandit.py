@@ -334,6 +334,7 @@ async def choose_arm(
     repo: Repository,
     *,
     constitution_text: str | None = None,
+    feasible: list[str] | None = None,
     rng: np.random.Generator | None = None,
     seed: int | None = None,
     include_snapshot: bool = False,
@@ -353,6 +354,9 @@ async def choose_arm(
         repo: The repository holding theta.
         constitution_text: Loaded constitution markdown; when ``None`` the
             sensei corpus is loaded off-thread (never blocks the event loop).
+        feasible: Feasible arm set already computed by the caller from
+            ``context`` (so the gate can be timed on its own); when ``None``
+            the gate runs here.
         rng: Injectable numpy generator for deterministic tests.
         seed: Seed for a fresh generator when ``rng`` is absent.
         include_snapshot: Attach the posteriors used to the result.
@@ -367,10 +371,10 @@ async def choose_arm(
         kairos.repository.RepositoryError: On theta read failure.
         kairos.sensei.SenseiError: If the corpus must be loaded and is missing.
     """
-    if constitution_text is None:
-        constitution_text = (await asyncio.to_thread(load_corpus)).constitution
-
-    feasible = feasible_arms(context, constitution_text)
+    if feasible is None:
+        if constitution_text is None:
+            constitution_text = (await asyncio.to_thread(load_corpus)).constitution
+        feasible = feasible_arms(context, constitution_text)
     generator = _resolve_rng(rng, seed)
     x = phi(features)
 

@@ -110,7 +110,7 @@ uv run python scripts/verify_orchestrator.py
 ```
 
 `verify_orchestrator.py` is the M1 milestone check: it logs the per-stage latency
-breakdown (`corpus`/`readers`/`calibrate`/`draw`/`compile`/`total`), proves the winning
+breakdown (`corpus`/`readers`/`calibrate`/`gate`/`draw`/`compile`/`total`), proves the winning
 playbook and digest reach the system prompt while the narrative provably never reaches a
 reader prompt, and reads the written trace row back through the repository. Like
 `verify_readers.py`, its last case deliberately exercises the reader timeout, so two

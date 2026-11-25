@@ -47,7 +47,7 @@ _MOCK_MODEL_SLUG = "mock/reader"
 
 _NARRATIVE = "Trust him on logistics; double-check him on anything he calls fine."
 
-_EXPECTED_STAGES = ("corpus", "readers", "calibrate", "draw", "compile", "total")
+_EXPECTED_STAGES = ("corpus", "readers", "calibrate", "gate", "draw", "compile", "total")
 
 
 class VerificationError(Exception):

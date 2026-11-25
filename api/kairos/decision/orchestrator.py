@@ -1,6 +1,6 @@
 """N7 decision orchestrator: the whole pre-speech path as one function.
 
-``decide`` runs readers (N4) -> calibration (N5) -> constitution gate and
+``decide`` runs readers (N4) -> calibration (N5) -> constitution gate ->
 Thompson draw (N6) -> compiled system prompt, records latency per stage, and
 returns a :class:`Decision` that is also the first half of a trace row (which
 it writes through the repository before returning).
@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from kairos.config import openrouter_settings
 from kairos.decision.bandit import choose_arm
 from kairos.decision.calibration import CalibrationRegistry, default_registry
-from kairos.decision.gate import GateContext, gate_settings
+from kairos.decision.gate import GateContext, feasible_arms, gate_settings
 from kairos.decision.readers import ReaderInput, extract_features
 from kairos.decision.readers_llm import ReaderLLMClient, load_prompt
 from kairos.models import FeatureValue, Trace
@@ -351,13 +351,17 @@ async def decide(
     with _stage(latencies, "calibrate"):
         calibrated = curves.calibrate_all(raw_features, slug)
         versions = curves.versions(slug, sorted(calibrated))
+    with _stage(latencies, "gate"):
+        context = _gate_context(calibrated, request.relationship)
+        feasible = feasible_arms(context, sensei.constitution)
     with _stage(latencies, "draw"):
         choice = await choose_arm(
             request.user_id,
             calibrated,
-            _gate_context(calibrated, request.relationship),
+            context,
             repo,
             constitution_text=sensei.constitution,
+            feasible=feasible,
             rng=rng,
             seed=seed,
         )
