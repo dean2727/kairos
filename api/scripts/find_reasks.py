@@ -17,6 +17,11 @@ non-empty line of each prompt:
 4. Keep what starts with an interrogative ("how", "why", "is", "explain", ...)
    or has a ``?`` early in the prompt.
 
+The store holds many prompts twice (re-ingested months apart, and whole sessions
+copied under a new id), so before pairing: rows repeating a text inside one
+session are collapsed, sessions that mostly repeat an earlier session are
+dropped, and a pair must span two different sessions.
+
 Each prompt appears in at most one output pair, so one question asked ten times
 does not fill the whole sheet. Labels (recall_gap, deepening, verification,
 context_reestablishment, operational_lookup) are left for Dean.
@@ -27,6 +32,7 @@ import logging
 import re
 import sqlite3
 import sys
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -53,7 +59,8 @@ _QUERY = """
 """
 
 _INJECTED = re.compile(
-    r"^(<|/|\[request interrupted|caveat:|this session is being continued)", re.IGNORECASE
+    r"^(<|/|\[request interrupted|caveat:|this session is being continued|do exactly this)",
+    re.IGNORECASE,
 )
 _ACTION_VERBS = (
     r"fix|add|implement|write|create|update|refactor|remove|delete|run|commit|push|make|"
@@ -117,6 +124,10 @@ class ReaskSettings(BaseSettings):
             the embedding).
         question_mark_window: A ``?`` within this many leading characters marks
             a question even without an interrogative opener.
+        session_copy_overlap: Share of a session's distinct prompts that must
+            already appear in one earlier session for it to count as a copy.
+        session_copy_min_prompts: Sessions with fewer distinct prompts than
+            this are never treated as copies (one shared line is not a copy).
         embed_batch_size: Texts per encode batch.
         block_rows: Rows per similarity block, bounding memory at
             ``block_rows * n_probes`` floats.
@@ -133,6 +144,8 @@ class ReaskSettings(BaseSettings):
     min_chars: int = Field(15, validation_alias="REASK_MIN_CHARS")
     max_chars: int = Field(800, validation_alias="REASK_MAX_CHARS")
     question_mark_window: int = Field(300, validation_alias="REASK_QUESTION_MARK_WINDOW")
+    session_copy_overlap: float = Field(0.8, validation_alias="REASK_SESSION_COPY_OVERLAP")
+    session_copy_min_prompts: int = Field(3, validation_alias="REASK_SESSION_COPY_MIN_PROMPTS")
     embed_batch_size: int = Field(64, validation_alias="REASK_EMBED_BATCH_SIZE")
     block_rows: int = Field(1024, validation_alias="REASK_BLOCK_ROWS")
 
@@ -200,6 +213,69 @@ def load_prompts(db_path: Path, min_chars: int, max_chars: int) -> list[Prompt]:
         logger.exception("reading user_prompts failed")
         raise PromptStoreError(f"cannot read user_prompts from {path}: {exc}") from exc
     return [Prompt(id=r[0], session_id=r[1], text=r[2], epoch_ms=r[3]) for r in rows]
+
+
+def _normalize(text: str) -> str:
+    """Fold case and whitespace so re-ingested copies of a prompt compare equal.
+
+    Args:
+        text: Raw prompt text.
+
+    Returns:
+        Lower-cased text with runs of whitespace collapsed.
+
+    Raises:
+        TypeError: If ``text`` is not a string.
+    """
+    return " ".join(text.lower().split())
+
+
+def drop_duplicates(
+    prompts: list[Prompt], copy_overlap: float, copy_min_prompts: int
+) -> list[Prompt]:
+    """Remove store duplicates so only genuinely separate asks remain.
+
+    Args:
+        prompts: Prompts ordered oldest first.
+        copy_overlap: Share of a session's distinct prompts found in one earlier
+            session at/above which the later session is dropped as a copy.
+        copy_min_prompts: Minimum distinct prompts before a session can be a copy.
+
+    Returns:
+        Prompts ordered oldest first: the earliest row per text within each
+        session, minus sessions that are copies of an earlier one.
+
+    Raises:
+        TypeError: If a prompt's text is not a string.
+    """
+    seen: set[tuple[str, str]] = set()
+    unique: list[Prompt] = []
+    by_session: dict[str, set[str]] = defaultdict(set)
+    for prompt in prompts:
+        key = (prompt.session_id, _normalize(prompt.text))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(prompt)
+        by_session[prompt.session_id].add(key[1])
+
+    # Sessions in order of first appearance; a copy is judged only against earlier ones.
+    sessions_with_text: dict[str, list[str]] = defaultdict(list)
+    copies: set[str] = set()
+    for session_id, texts in by_session.items():
+        overlap = Counter(
+            earlier
+            for text in texts
+            for earlier in sessions_with_text[text]
+            if earlier not in copies
+        )
+        best = max(overlap.values(), default=0)
+        if len(texts) >= copy_min_prompts and best / len(texts) >= copy_overlap:
+            copies.add(session_id)
+            continue
+        for text in texts:
+            sessions_with_text[text].append(session_id)
+    return [p for p in unique if p.session_id not in copies]
 
 
 def _first_line(text: str) -> str:
@@ -278,7 +354,7 @@ def candidate_pairs(
     min_gap_days: float,
     block_rows: int,
 ) -> list[tuple[float, int, int]]:
-    """Find every probe pair above the threshold and beyond the time gap.
+    """Find probe pairs from different sessions, above the threshold and time gap.
 
     Args:
         probes: Probes ordered oldest first, aligned with ``embeddings``.
@@ -297,6 +373,8 @@ def candidate_pairs(
         raise ValueError(f"{embeddings.shape[0]} embeddings for {len(probes)} probes")
     epochs = np.fromiter((p.epoch_ms for p in probes), dtype=np.int64, count=len(probes))
     min_gap_ms = min_gap_days * _MS_PER_DAY
+    codes = {sid: n for n, sid in enumerate(dict.fromkeys(p.session_id for p in probes))}
+    sessions = np.fromiter((codes[p.session_id] for p in probes), dtype=np.int64, count=len(probes))
     found: list[tuple[float, int, int]] = []
     for start in range(0, len(probes), block_rows):
         stop = min(start + block_rows, len(probes))
@@ -304,7 +382,9 @@ def candidate_pairs(
         gaps = np.abs(epochs[start:stop, None] - epochs[None, :])
         # Upper triangle only, so each unordered pair is seen once.
         upper = np.arange(start, stop)[:, None] < np.arange(len(probes))[None, :]
-        rows, cols = np.nonzero((sims >= threshold) & (gaps > min_gap_ms) & upper)
+        # Same-session repeats are re-ingestion or rephrasing, not a question asked again.
+        other_session = sessions[start:stop, None] != sessions[None, :]
+        rows, cols = np.nonzero((sims >= threshold) & (gaps > min_gap_ms) & upper & other_session)
         found.extend(
             (float(sims[r, c]), start + int(r), int(c)) for r, c in zip(rows, cols, strict=True)
         )
@@ -408,8 +488,13 @@ def main() -> int:
     try:
         settings = reask_settings()
         prompts = load_prompts(settings.db_path, settings.min_chars, settings.max_chars)
-        probes = [p for p in prompts if is_probe(p.text, settings.question_mark_window)]
-        logger.info("prompts=%d probes=%d", len(prompts), len(probes))
+        distinct = drop_duplicates(
+            prompts, settings.session_copy_overlap, settings.session_copy_min_prompts
+        )
+        probes = [p for p in distinct if is_probe(p.text, settings.question_mark_window)]
+        logger.info(
+            "prompts=%d after_dedupe=%d probes=%d", len(prompts), len(distinct), len(probes)
+        )
         if len(probes) < 2:
             logger.warning("fewer than two probes; nothing to pair")
             return 0

@@ -242,7 +242,9 @@ uv run braintrust eval evals/eval_narrative.py
 
 `find_reasks.py` reads `~/.claude-mem/claude-mem.db` read-only, keeps prompts that
 look like questions rather than instructions, embeds them with `EMBEDDING_MODEL`
-(bge-small), and writes the 50 most similar pairs asked more than three days apart.
+(bge-small), and writes the 50 most similar pairs asked more than three days apart
+in two different sessions. The store holds many prompts twice, so repeats inside
+one session are collapsed and sessions that copy an earlier one are dropped first.
 sentence-transformers is not a project dependency (it pulls in torch), so `--with`
 adds it for this run only:
 
