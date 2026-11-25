@@ -216,6 +216,24 @@ uv run braintrust eval evals/eval_trait_reflection.py
 uv run braintrust eval evals/eval_narrative.py
 ```
 
+### Re-ask candidates for hand-labeling (plan 003, spike S6)
+
+`find_reasks.py` reads `~/.claude-mem/claude-mem.db` read-only, keeps prompts that
+look like questions rather than instructions, embeds them with `EMBEDDING_MODEL`
+(bge-small), and writes the 50 most similar pairs asked more than three days apart.
+sentence-transformers is not a project dependency (it pulls in torch), so `--with`
+adds it for this run only:
+
+```bash
+cd api
+PYTHONPATH=$PWD uv run --with sentence-transformers python scripts/find_reasks.py
+```
+
+Output: `api/data/reask_pairs.csv` (gitignored: it holds verbatim prompts). Fill
+the empty `label` column with one of `recall_gap`, `deepening`, `verification`,
+`context_reestablishment`, `operational_lookup` (plan 003 §7.1). Thresholds and
+the question filter's length bounds are `REASK_*` in `.env.example`.
+
 ### The Mirror (N13)
 
 The editable "what Kairos has learned about you" page, at

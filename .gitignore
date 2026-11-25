@@ -223,3 +223,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local analysis output (e.g. re-ask pairs) holds verbatim prompts; never commit it.
+/api/data/
