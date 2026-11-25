@@ -121,6 +121,28 @@ passed` line, then exits 0. `verify_readers.py` intentionally logs two `ERROR ..
 to priors` lines with tracebacks while exercising the timeout path — that's expected, not a
 failure.
 
+#### Decision-layer latency on status questions
+
+How many ms the decision layer adds to a plain status question ("what is the agent in the
+kairos worktree doing"). Runs the 20 questions in `api/scripts/data/status_questions_v1.txt`
+through the voice path's memory retrieval + `decide(..., persist=False)` with **live**
+OpenRouter reader calls, 3 runs each, after one unrecorded warm-up. Nothing is written to
+the tape. Needs `kairos_dev` Postgres and the OpenRouter env vars; takes a few minutes.
+
+```bash
+cd api
+uv run python scripts/measure_decision_latency.py --user-id <your-user-uuid>  # with your memory
+uv run python scripts/measure_decision_latency.py                             # memory-free
+uv run python scripts/measure_decision_latency.py --runs 5 --questions scripts/data/<file>.txt
+```
+
+It logs one `qNN run N end_to_end=... readers=... arm=... degraded=... tokens=...` line per
+run, then a `per question` block (decide total, median / worst) and a `per stage` table with
+median and worst ms for `memory`, `corpus`, `readers`, `calibrate`, `gate`, `draw`, `compile`,
+`total` (decide() alone) and `end_to_end` (memory + decide). It finishes with
+per-reader token medians and a count of degraded runs. `readers` dominates. If it sits near
+`READER_TIMEOUT_MS`, check the degraded count: those runs fell back to priors.
+
 If any script raises `ModuleNotFoundError: No module named 'kairos'`, the editable-install
 `.pth` file under `api/.venv` was skipped (macOS / iCloud quirk). Don't chase `chflags` —
 use [direnv](https://direnv.net/) so `api/.envrc` sets `PYTHONPATH` whenever you're in

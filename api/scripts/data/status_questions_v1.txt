@@ -1,0 +1,23 @@
+# Status-style questions for scripts/measure_decision_latency.py (v1).
+# One question per line; blank lines and lines starting with # are skipped.
+# Bump the filename version rather than editing in place, so runs stay comparable.
+what is the agent in the kairos worktree doing
+is the codex session in the kairos worktree still running
+what's claude working on right now
+did the agent in the api worktree finish yet
+which worktree has an agent that's stuck
+what's the status of the reachy worktree
+is anything still running in kairos
+what did the last agent in the kairos worktree just do
+is the agent in kairos waiting on me
+how far along is the agent in the plans worktree
+what files is the kairos agent editing
+has the codex agent committed anything yet
+is the claude session in kairos idle or busy
+what's the agent in the kairos worktree stuck on
+are any of my agents asking for input
+what is the agent in the api worktree running right now
+did the kairos agent's tests pass
+which agents are active right now
+is the migration in the kairos worktree done
+what is the agent in the frontend worktree doing
