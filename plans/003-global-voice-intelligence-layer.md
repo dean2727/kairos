@@ -655,7 +655,9 @@ services Pipecat ships are the route to a version anyone can run.
   100 ms versus 1 to 3 s figures come from developer write-ups.
 - How a late async result interacts with `DecisionProcessor`'s held frame. The Pipecat
   behavior is documented; it was not run against Kairos.
-- Claude Code's "working" marker on an Orca screen. Spike S2 saw only idle Claude
+- Why Claude Mem stores many prompts twice, months apart, and whether the import in
+  section 6 would inherit the duplicates.
+- Why the Chroma mirror returned July records for questions about November Kairos
   sessions.
 - Why Orca's index holds 61 of 313 Claude transcript files (the 252 subagent
   transcripts are absent) and searchable records for 109 of 190 Codex entries.
@@ -692,14 +694,14 @@ S6 is the cheapest high-value one: it runs offline, today, on data that already 
 
 | Id | Status | What is left |
 | --- | --- | --- |
-| S1 | Design decided, mechanism untested | Dean decided what should happen (section 3.2). Still to run: confirm that a late result can be given the reporting playbook before inference, and that a `while_waiting` prompt does not collide with the result arriving mid-sentence |
-| S2 | **Done**, one gap | Claude's working marker |
-| S3 | Open | All of it. Gates the debrief and "what did we decide" |
+| S1 | **Done** | Three design gaps to cover, listed below |
+| S2 | **Done** | Nothing |
+| S3 | Run, not scored | Dean scores the 20 answers. The mechanics already show neither path is usable as it is |
 | S4 | Open | Not needed until Phase D |
 | S5 | Open | Not needed until Phase D |
-| S6 | Open | All of it. Gates section 7, and now also how often a `while_waiting` recall prompt would fire |
+| S6 | Run, **result invalid** | The 50 pairs are duplicate rows, not re-asks. Fix the script and rerun |
 | S7 | Open | Not needed until Phase C |
-| S8 | Open | All of it. Gates decision 2 |
+| S8 | **Done** | Decision 2 is now Dean's to make |
 
 **S2 results** (run by Codex through the Orca CLI, read-only):
 
@@ -724,8 +726,77 @@ S6 is the cheapest high-value one: it runs offline, today, on data that already 
 - **No secrets were visible**, on one sample of eight mostly idle screens. Redaction
   is still required.
 
-**What to do next, in order:** S3 and S8 (both gate Phase A, both can run now), the
-rest of S1 once the first async tool exists, then S6.
+- **Claude Code's markers** (added later on 2026-11-24). Working: a spinner line such
+  as `Concocting… (27s · 2.6k tokens · thinking)` and `esc to interrupt` in the
+  footer. Finished: `Cogitated for 3m 0s · done 6:26 PM`. The empty `❯` prompt is
+  visible while it works, as with Codex. **`esc to interrupt` is the one marker both
+  agents share.** A pane scrolled back from the bottom cannot be judged and should be
+  reported as unclear.
+
+**S1 results** (a throwaway async tool behind `SPIKE_ASYNC_TOOL`, two live sessions):
+
+- **Finding 4 is confirmed.** A late result was answered under whichever turn came
+  last, which was not the turn that asked for the lookup.
+- **The reporting instruction goes in the tool handler,** after the work finishes and
+  before the result is handed back. Installed there, the reply was one plain sentence.
+  The `async_result` decision and its trace row belong in the same place.
+- **A result never interrupts.** It queues behind audio already being spoken, so it
+  waited 64 s in one run. Anything Kairos says while waiting must be short.
+- **Gap 1: if the microphone is open when the result lands, the result gets no reply
+  of its own.** It rides along with Dean's next turn, under that turn's instruction.
+  This is exactly the `while_waiting` case, where his attempt at recall is that next
+  turn. So when a result is pending, the turn that follows needs its own playbook:
+  confirm or correct what he recalled against the result.
+- **Gap 2: the reporting instruction stays installed** until the next turn replaces
+  it.
+- **Gap 3: Kairos says nothing when a lookup starts.** The acknowledgment in
+  section 3.2 has to be spoken deliberately.
+
+**S8 results** (20 status questions, three cold runs each):
+
+- **The decision layer adds about 1.0 s at the median and 2.0 s at worst.** The
+  readers are all of it: four parallel calls of 700 to 930 ms each, and the turn waits
+  for the slowest. Everything else totals about 3 ms.
+- **The 2.0 s worst case is the reader timeout,** after which the turn falls back to
+  defaults. One question hit it on most runs.
+- **Live turns hide part of this,** because the readers start while he is still
+  speaking. A short question hides the least.
+- **Consequence.** Start the lookup at the same moment as the readers, so the second
+  overlaps work the turn needs anyway. An Orca read takes 0.1 to 0.26 s, so the
+  readers remain the wait on a status question. Whether a status question may answer
+  before they finish is decision 2.
+
+**S3 results** (20 questions through both paths; relevance not yet scored by Dean):
+
+- **Speed is fine.** The worker API took about 400 ms; a warm Chroma query, 137 ms.
+- **The worker API returns the newest close-ish match, not the closest.** It drops
+  anything over 90 days old, re-sorts by date, and its default output lists the oldest
+  first. Its top result picked up records written minutes earlier by unrelated
+  sessions.
+- **The Chroma mirror returns the closest match, which is often the question and not
+  the decision.** Many top results were the session's opening request. For three
+  Kairos questions it returned prompts from July.
+- **The two paths disagreed on all 20.**
+- **"Last week" is ignored by both.** Time phrases are treated as search text.
+- **Some records carry a version number as their project,** as section 4.2 already
+  noted.
+- **Consequence.** Tier 0 needs its own ranking: nearest matches first, then prefer
+  recent ones among those, prefer summaries and decisions over raw prompts, parse time
+  phrases into a date filter, and resolve the project through the registry.
+
+**S6 result** (script `api/scripts/find_reasks.py`, 50 pairs):
+
+- **All 50 pairs are byte-identical text, and 39 share a session id.** They are the
+  same prompt stored twice, mostly once in July and once in September, not a question
+  asked again.
+- **Claude Mem's prompt table is heavily duplicated:** 10,316 rows on 2026-11-24, but
+  4,542 distinct texts. The "10,137 prompts" in findings 2 and 6 overstates the
+  evidence by more than half.
+- **To rerun:** collapse duplicate rows first, require the two prompts to come from
+  different sessions, and drop scripted prompts that begin "Do exactly this".
+
+**What to do next, in order:** Dean scores S3; fix and rerun S6; decide decision 2.
+Phase A can start: its two gating spikes (S1, S2) are done.
 
 ---
 
