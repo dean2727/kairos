@@ -6,7 +6,7 @@ as_of: "2026-11-21"
 source_commit: "b81d65d"
 touches_live_path: "no — document only"
 answers: "the Global Voice Intelligence Layer handoff, sections A to G"
-revised: "2026-11-21 — conversation intentions and the answer-first rule (3.4, 4.4, 7, 9 to 12); 2026-11-24 — S1 decision, S2 results, spike status (3.2, 7.4, 10.1, 12)"
+revised: "2026-11-21 — conversation intentions and the answer-first rule (3.4, 4.4, 7, 9 to 12); 2026-11-24 — S1 decision and spike results S1, S2, S3, S6, S8 (3.2, 7.4, 10.1, 12)"
 ---
 
 # Plan 003: Kairos as a global, read-only voice intelligence layer
@@ -699,7 +699,7 @@ S6 is the cheapest high-value one: it runs offline, today, on data that already 
 | S3 | Run, not scored | Dean scores the 20 answers. The mechanics already show neither path is usable as it is |
 | S4 | Open | Not needed until Phase D |
 | S5 | Open | Not needed until Phase D |
-| S6 | Run, **result invalid** | The 50 pairs are duplicate rows, not re-asks. Fix the script and rerun |
+| S6 | **Done** | Weak signal in typed prompts. Section 7 stays last, and starts with the cheap version below |
 | S7 | Open | Not needed until Phase C |
 | S8 | **Done** | Decision 2 is now Dean's to make |
 
@@ -792,10 +792,27 @@ S6 is the cheapest high-value one: it runs offline, today, on data that already 
 - **Claude Mem's prompt table is heavily duplicated:** 10,316 rows on 2026-11-24, but
   4,542 distinct texts. The "10,137 prompts" in findings 2 and 6 overstates the
   evidence by more than half.
-- **To rerun:** collapse duplicate rows first, require the two prompts to come from
-  different sessions, and drop scripted prompts that begin "Do exactly this".
+- **The script was fixed and rerun** (duplicate rows collapsed, copied sessions
+  dropped, pairs required to span two sessions). That left 3,843 distinct prompts, of
+  which 1,181 look like questions, and 49 pairs.
+- **About 5 of the 49 pairs are real repeat questions.** 30 are still duplicates, from
+  a second import of Cursor chats under the project label `cursor-chats` (4,878 rows
+  in 325 sessions). About 14 are similar wording about different things ("what did you
+  remove", "what about for this file").
+- **The real repeats are all operational lookups:** how to set `PYTHONPATH`, how to run
+  the backend, what to do with an API key. No clear case of a concept relearned.
+- **Wording similarity is the wrong method for typed prompts.** Most are short and
+  depend on what was on screen. Linking repeats needs the session's topic, not only
+  the sentence.
+- **Dean's own wording is the better signal.** "Again", "remind me", and "what was
+  the" matched 18 of the 1,181 questions, about 10 of them real, with no model at all.
+- **Consequence.** The evidence for section 7 in typed prompts is thin, at roughly 1%
+  of questions. That does not rule it out for voice, where questions are longer and
+  more conceptual, but there is no voice data to check. Section 7 stays last. Its
+  first version should be the cheap one: notice when he says "again" or "remind me",
+  and treat that as `prior_exposure` without any pair-matching pipeline.
 
-**What to do next, in order:** Dean scores S3; fix and rerun S6; decide decision 2.
+**What to do next, in order:** Dean scores S3; decide decision 2.
 Phase A can start: its two gating spikes (S1, S2) are done.
 
 ---
