@@ -10,6 +10,7 @@ schema would demand, and a required argument makes the model ask for it.
 
 import asyncio
 import logging
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,7 +20,7 @@ from kairos.agent.tools import ToolSpeed, VoiceTool
 from kairos.context.errors import ContextError
 from kairos.context.redact import redact
 from kairos.context.registry import Project
-from kairos.context.session import ContextSession
+from kairos.context.session import ContextSession, Scope
 from kairos.context.sources.git import RepoState
 from kairos.context.sources.orca import AgentState, Screen
 from kairos.context.sources.transcripts import SessionDigest
@@ -39,6 +40,24 @@ _WHEN_ARG = {
     "type": "string",
     "description": "The time the person named, in their words, such as 'yesterday'.",
 }
+# Questions each tool can answer from the words alone, so its read can start
+# alongside the readers (plan 003, decision 2). Kept narrow: declining is free.
+_STATUS_QUESTION = re.compile(
+    r"\b(?:agents?|claude|codex|terminals?|sessions?)\b.*\b(?:doing|up to|working|done|"
+    r"finished|stuck|waiting|status|going)\b"
+    r"|\bis (?:it|that|he|she|claude|codex) (?:done|finished|still|stuck)\b"
+    r"|\bwhat(?:'s| is) (?:running|going on)\b"
+)
+_WORK_QUESTION = re.compile(
+    r"\bwhat (?:did|have|was) (?:i|we|it|he|claude|codex|the agent)\b.*\b(?:do|doing|done|"
+    r"work|working|worked|ship|shipped|change|changed|get done)\b"
+    r"|\bcatch me up\b|\bwhat happened\b"
+    r"|\b(?:get|got|been) (?:pushed|committed|merged)\b"
+)
+_MEMORY_QUESTION = re.compile(
+    r"\bwhat did (?:we|i) decide\b|\bwhere did (?:we|i) land\b|\bwhy did (?:we|i)\b"
+    r"|\bremind me\b|\bwhat was (?:the|that)\b|\bwhat did \w+ (?:want|say|ask)\b"
+)
 _STATE_WORDS = {
     AgentState.WORKING: "is working right now",
     AgentState.FINISHED: "has finished its last run",
@@ -119,11 +138,12 @@ class ContextTool(VoiceTool):
         limit = self._context.settings.result_max_chars
         return text if len(text) <= limit else f"{text[:limit]}\n(cut short: more was found)"
 
-    def _window(self, said: str | None, default_hours: int | None) -> TimeWindow | None:
+    def _window(self, when: str | None, said: str, default_hours: int | None) -> TimeWindow | None:
         """Work out the time span a lookup covers.
 
         Args:
-            said: The time the model passed, if any.
+            when: The time the model passed, if any.
+            said: The words the lookup is answering.
             default_hours: Hours back to cover when no time was named anywhere,
                 or ``None`` for no limit.
 
@@ -134,7 +154,7 @@ class ContextTool(VoiceTool):
             ValueError: Never; the present is always timezone-aware here.
         """
         now = datetime.now().astimezone()
-        named = (said and parse_window(said, now)) or parse_window(self._context.transcript, now)
+        named = (when and parse_window(when, now)) or parse_window(said, now)
         if named or default_hours is None:
             return named or None
         return TimeWindow(now - timedelta(hours=default_hours), now, f"last {default_hours} hours")
@@ -196,7 +216,38 @@ class AgentStatusTool(ContextTool):
             kairos.agent.errors.ToolFailedError: Never; a source failure is
                 reported in the result.
         """
-        projects = self._context.projects_for(arguments.get("project"))
+        said = self._context.transcript
+        return await self._lookup(self._context.scope(arguments.get("project"), said))
+
+    async def prefetch(self, transcript: str) -> str | None:
+        """Read the terminals up front when the question is plainly about agents.
+
+        Args:
+            transcript: What the person has said so far this turn.
+
+        Returns:
+            The status read, or ``None`` when the words do not ask for one.
+
+        Raises:
+            asyncio.CancelledError: If the turn is abandoned.
+        """
+        if not _STATUS_QUESTION.search(transcript.lower()):
+            return None
+        return await self._lookup(self._context.scope(None, transcript))
+
+    async def _lookup(self, scope: Scope) -> str:
+        """Read the terminals in scope and describe each.
+
+        Args:
+            scope: The projects to cover and how they were chosen.
+
+        Returns:
+            One line per terminal read, newest activity first.
+
+        Raises:
+            asyncio.CancelledError: If the lookup is interrupted.
+        """
+        projects = scope.projects
         try:
             terminals = await self._context.orca.terminals()
             if projects is not None:
@@ -206,15 +257,14 @@ class AgentStatusTool(ContextTool):
         except ContextError as exc:
             logger.exception("agent_status could not read Orca")
             return f"Orca's terminals could not be read: {exc}."
-        scope = "every project" if projects is None else projects[0].name
         if not screens:
-            return f"From Orca, read just now: no live terminals for {scope}."
+            return f"From Orca, read just now: no live terminals for {scope.names}. {scope.said}"
         now = datetime.now(UTC)
         left = len(terminals) - len(chosen)
         return self._finish(
             [
-                f"From Orca's terminals, read just now, covering {scope}. A screen shows "
-                "whether an agent is working, not how a finished run turned out.",
+                f"From Orca's terminals, read just now, covering {scope.names}. {scope.said} "
+                "A screen shows whether an agent is working, not how a finished run turned out.",
                 *(self._describe(screen, now) for screen in screens),
                 f"({left} older terminal(s) not read.)" if left else "",
             ]
@@ -322,9 +372,43 @@ class RecentWorkTool(ContextTool):
             kairos.agent.errors.ToolFailedError: Never; a source failure is
                 reported in the result.
         """
+        said = self._context.transcript
+        scope = self._context.scope(arguments.get("project"), said)
+        return await self._lookup(scope, arguments.get("when"), said)
+
+    async def prefetch(self, transcript: str) -> str | None:
+        """Read recent work up front when the question plainly asks what was done.
+
+        Args:
+            transcript: What the person has said so far this turn.
+
+        Returns:
+            The recent-work read, or ``None`` when the words do not ask for one.
+
+        Raises:
+            asyncio.CancelledError: If the turn is abandoned.
+        """
+        if not _WORK_QUESTION.search(transcript.lower()):
+            return None
+        return await self._lookup(self._context.scope(None, transcript), None, transcript)
+
+    async def _lookup(self, scope: Scope, when: str | None, said: str) -> str:
+        """Gather commits and agent sessions for the scope and the time span.
+
+        Args:
+            scope: The projects to cover and how they were chosen.
+            when: The time the model passed, if any.
+            said: The words the lookup is answering.
+
+        Returns:
+            Git state per project, then how each recent agent session ended.
+
+        Raises:
+            asyncio.CancelledError: If the lookup is interrupted.
+        """
         settings = self._context.settings
-        window = self._window(arguments.get("when"), settings.recent_window_hours)
-        named = self._context.projects_for(arguments.get("project"))
+        window = self._window(when, said, settings.recent_window_hours)
+        named = scope.projects
         projects = named if named is not None else self._context.registry.projects
         repos = [(project, path) for project in projects for path in project.paths]
         roots = None if named is None else [path for _, path in repos]
@@ -342,13 +426,16 @@ class RecentWorkTool(ContextTool):
             for line in self._git_lines(project, by_project.get(project.name, []), current)
         ]
         kept = sessions[: settings.recent_sessions_per_project * max(len(projects), 1)]
-        scope = "every project" if named is None else named[0].name
         span = f"{window.label} ({window.since:%a %H:%M} to {window.until:%a %H:%M})"
         if not git_lines and not kept:
-            return f"From git and agent transcripts, {span}, {scope}: nothing was found."
+            return (
+                f"From git and agent transcripts, {span}, {scope.names}: nothing was found. "
+                f"{scope.said}"
+            )
         return self._finish(
             [
-                f"From git and the agents' transcripts, read just now, covering {scope}, {span}.",
+                f"From git and the agents' transcripts, read just now, covering {scope.names}, "
+                f"{span}. {scope.said}",
                 *git_lines,
                 *self._session_lines(kept, datetime.now(UTC)),
             ]
@@ -409,9 +496,45 @@ class MemorySearchTool(ContextTool):
             kairos.agent.errors.ToolFailedError: Never; a source failure is
                 reported in the result.
         """
-        question = (arguments.get("query") or "").strip() or self._context.transcript
-        window = self._window(arguments.get("when"), None)
-        projects = self._context.projects_for(arguments.get("project"))
+        said = self._context.transcript
+        question = (arguments.get("query") or "").strip() or said
+        scope = self._context.scope(arguments.get("project"), said)
+        return await self._lookup(scope, question, arguments.get("when"), said)
+
+    async def prefetch(self, transcript: str) -> str | None:
+        """Search memory up front when the question plainly asks what was decided.
+
+        Args:
+            transcript: What the person has said so far this turn.
+
+        Returns:
+            The memory read, or ``None`` when the words do not ask for one.
+
+        Raises:
+            asyncio.CancelledError: If the turn is abandoned.
+        """
+        if not _MEMORY_QUESTION.search(transcript.lower()):
+            return None
+        scope = self._context.scope(None, transcript)
+        return await self._lookup(scope, transcript, None, transcript)
+
+    async def _lookup(self, scope: Scope, question: str, when: str | None, said: str) -> str:
+        """Search memory within the scope and the time span.
+
+        Args:
+            scope: The projects to cover and how they were chosen.
+            question: The topic to search for.
+            when: The time the model passed, if any.
+            said: The words the lookup is answering.
+
+        Returns:
+            The best few records, each with its kind, project, and age.
+
+        Raises:
+            asyncio.CancelledError: If the lookup is interrupted.
+        """
+        window = self._window(when, said, None)
+        projects = scope.projects
         try:
             hits = await self._context.memory.search(
                 question,
@@ -423,15 +546,17 @@ class MemorySearchTool(ContextTool):
             return f"The memory store could not be searched: {exc}."
         if projects is not None:
             hits = [hit for hit in hits if any(p.has_memory_label(hit.label) for p in projects)]
-        scope = "every project" if projects is None else projects[0].name
         chosen = hits[: self._context.settings.memory_max_results]
         if not chosen:
-            return f"From Claude Mem, covering {scope}: nothing matched {question!r}."
+            return (
+                f"From Claude Mem, covering {scope.names}: nothing matched {question!r}. "
+                f"{scope.said}"
+            )
         now = datetime.now(UTC)
         return self._finish(
             [
-                f"From Claude Mem, covering {scope}. These are summaries a model wrote about "
-                "past sessions, not the original text.",
+                f"From Claude Mem, covering {scope.names}. {scope.said} These are summaries a "
+                "model wrote about past sessions, not the original text.",
                 *(
                     f"- {hit.kind} in {hit.label or 'an unlabeled project'}, "
                     f"{ago(hit.when, now)}: {_clip(hit.title, _LINE_CHARS)}. "

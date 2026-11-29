@@ -13,7 +13,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import lru_cache
 
@@ -37,6 +37,7 @@ _ASYNC_RESULT_PROMPT_NAME = "async_result"
 _TOOLS_PROMPT_NAME = "tools"
 _PREFETCHED_PROMPT_NAME = "prefetched_context"
 _PENDING_RESULT_PROMPT_NAME = "pending_result"
+_FOCUS_PROMPT_NAME = "focus"
 
 
 class OrchestratorError(Exception):
@@ -349,6 +350,30 @@ def prefetched_block(found: Mapping[str, str]) -> str:
     except (KeyError, IndexError) as exc:
         logger.exception("prefetched-context template does not match the supplied fields")
         raise PromptCompileError(f"prefetched-context render failed: {exc}") from exc
+
+
+def focus_block(lines: Sequence[str]) -> str:
+    """Render what is going on in the person's workspace for the system prompt.
+
+    Args:
+        lines: The project read for this turn, then what is active.
+
+    Returns:
+        The section for the system prompt, or an empty string with no lines.
+
+    Raises:
+        PromptCompileError: If the template's placeholders do not match.
+        kairos.decision.readers_errors.PromptNotFoundError: If the prompt file
+            is missing.
+    """
+    if not lines:
+        return ""
+    items = "\n".join(f"- {line}" for line in lines)
+    try:
+        return load_prompt(_FOCUS_PROMPT_NAME).format(items=items).strip()
+    except (KeyError, IndexError) as exc:
+        logger.exception("focus template does not match the supplied fields")
+        raise PromptCompileError(f"focus render failed: {exc}") from exc
 
 
 def append_blocks(system_prompt: str, *blocks: str) -> str:

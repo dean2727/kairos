@@ -348,6 +348,58 @@ Things to say, with the web client running (`make web`):
 3. "Where did we land on the wake word in Kairos?" You hear a decision from Claude Mem,
    described as a summary, with its age.
 
+### Knowing which project you mean (plan 003, G3)
+
+You rarely name the project. With the context sources on, Kairos works it out before the
+turn is decided, with no model call:
+
+| Evidence | Example | Weight |
+| --- | --- | --- |
+| The project is named, or an alias of it | "in care kind" | 1.0 |
+| One of its people is named | a colleague's name | 0.9 |
+| One of its keywords is said | "the bandit" | 0.6 |
+| The conversation was already about it | the turn before named it | 0.4 |
+| Its terminals were active recently | output in the last 30 minutes | up to 0.3 |
+
+What it does with the result depends on the lead the top project has over the next
+(`CONTEXT_RESOLVER_ASK_MARGIN`): a clear lead reads that project; a close call reads
+both; no candidate, or a question that names only a time ("what did I do yesterday"),
+covers every project. Every lookup says which project it covered and why, so a wrong
+read costs you one word of correction.
+
+Three more things come with it:
+
+- **Up-front reads.** When the words alone say what to read ("is it done yet", "what did
+  I do yesterday", "where did we land on…"), the read starts alongside the readers and is
+  in the reply with no tool call and no "One sec.".
+- **A focus snapshot.** Which projects have recently active terminals, refreshed while
+  you speak and placed in the prompt.
+- **A context reader tier.** The interpretation readers run once more with that context,
+  between the turn alone and your facts. It adds `u_context` and `gap_context` to the
+  trace and costs one more reader call per turn; `CONTEXT_READER_TIER=false` turns it off.
+  The trace also gets `project_confidence`, for the night shift to learn from later.
+
+The project registry lives at `~/.kairos/registry.toml`, outside this repository because
+it names real people. Edit it to add a project, an alias, a person, or a keyword; projects
+Orca knows and the file does not are discovered on their own. Speech-to-text spells names
+its own way, so list the spellings it is likely to produce.
+
+```bash
+CONTEXT_SOURCES=true make api
+```
+
+```bash
+grep 'project read\|\[lookup\] read up front' api/logs/kairos.log | tail -20
+```
+
+Things to say:
+
+1. A question naming one of your people ("what did … want again?"). The log shows
+   `project read: This is most likely about <project> (<name> was named)`, and the answer
+   says which project it looked in.
+2. Then "is it done yet?" The read carries over to the same project.
+3. "What did I do yesterday?" The answer covers every project.
+
 ### The Mirror (N13)
 
 The editable "what Kairos has learned about you" page, at

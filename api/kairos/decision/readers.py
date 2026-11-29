@@ -95,31 +95,53 @@ def _traits_block(traits: list[str]) -> str:
     return "Known traits of this user:\n" + "\n".join(f"- {trait}" for trait in traits)
 
 
+def _context_block(context: list[str]) -> str:
+    """Render what is known about the person's workspace for a prompt.
+
+    Args:
+        context: Lines describing the workspace right now.
+
+    Returns:
+        A bulleted block, or an empty string when there is no context.
+
+    Raises:
+        TypeError: If ``context`` contains non-strings.
+    """
+    if not context:
+        return ""
+    return "What is going on in this user's workspace right now:\n" + "\n".join(
+        f"- {line}" for line in context
+    )
+
+
 def _memory_tiers(turn: ReaderInput) -> list[tuple[str, str]]:
     """Build the (tier name, memory block) pairs for this turn.
 
-    Memory-free always runs; fact- and trait-conditioned runs exist only when
-    the corresponding memory was retrieved — no memory, no measurement.
+    Memory-free always runs; the context-, fact- and trait-conditioned runs
+    exist only when their input does — no input, no measurement. Each tier is
+    read on top of the ones before it, so the gap between two tiers is the
+    confidence the later layer introduced (standing rule 3).
 
     Args:
         turn: The reader input for this turn.
 
     Returns:
-        Ordered tiers: ``evidence`` first, then ``facts``/``traits`` if present.
+        Ordered tiers: ``evidence`` first, then ``context``, ``facts`` and
+        ``traits`` where present.
 
     Raises:
         TypeError: If memory fields hold non-strings.
     """
     tiers = [("evidence", "Interpret from the turn alone; you have no memory of this user.")]
-    if turn.facts:
-        tiers.append(("facts", _facts_block(turn.facts)))
-    if turn.traits:
-        # The trait tier is cumulative: traits are read on top of the facts,
-        # matching the u_evidence -> u_facts -> u_traits divergence chain.
-        block = "\n\n".join(
-            part for part in (_facts_block(turn.facts), _traits_block(turn.traits)) if part
-        )
-        tiers.append(("traits", block))
+    blocks: list[str] = []
+    for tier, block in (
+        ("context", _context_block(turn.context)),
+        ("facts", _facts_block(turn.facts)),
+        ("traits", _traits_block(turn.traits)),
+    ):
+        if block:
+            blocks.append(block)
+            tiers.append((tier, "\n\n".join(blocks)))
     return tiers
 
 
@@ -171,6 +193,8 @@ def _interpretation_priors(turn: ReaderInput) -> FeatureVector:
         TypeError: If memory fields hold non-strings.
     """
     priors = {"u_evidence": _PRIOR}
+    if turn.context:
+        priors.update({"u_context": _PRIOR, "gap_context": _PRIOR})
     if turn.facts:
         priors.update({"u_facts": _PRIOR, "gap_facts": _PRIOR})
     if turn.traits:

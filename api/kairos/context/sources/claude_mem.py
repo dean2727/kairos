@@ -79,7 +79,10 @@ _STOPWORDS = frozenset(
 # A decision is what "what did we decide" wants; a summary is the next best record.
 _KIND_WEIGHT = {"decision": 1.0, "summary": 0.9}
 _OTHER_KIND_WEIGHT = 0.7
-_RECENCY_BONUS = 0.15
+# Among records near enough to count, how much nearness, kind and recency each decide.
+_RANK_RELEVANCE = 0.5
+_RANK_KIND = 0.25
+_RANK_RECENCY = 0.25
 
 _SUMMARY_SQL = """
 SELECT 'summary', s.project, s.request, s.learned, s.completed, s.created_at_epoch,
@@ -210,7 +213,11 @@ class ClaudeMemSource:
             when = datetime.fromtimestamp(epoch_ms / _MS_PER_S, tz=UTC)
             age_days = max((now - when).total_seconds(), 0.0) / _SECONDS_PER_DAY
             weight = _KIND_WEIGHT.get(kind, _OTHER_KIND_WEIGHT)
-            rank = relevance * weight + _RECENCY_BONUS * 0.5 ** (age_days / half_life)
+            rank = (
+                _RANK_RELEVANCE * relevance
+                + _RANK_KIND * weight
+                + _RANK_RECENCY * 0.5 ** (age_days / half_life)
+            )
             hit = MemoryHit(
                 kind=kind,
                 label=label or "",

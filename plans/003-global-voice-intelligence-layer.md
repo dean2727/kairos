@@ -903,6 +903,52 @@ Code: `api/kairos/agent/tools.py`, `lookups.py`, `dev_tools.py`, and
   itself, so it is ahead of the turn's inference by construction. Checked offline with
   instant trace writes, and ran in the live session above.
 
+### 10.3 G2 and G3 as built (2026-11-29)
+
+Code: the new `api/kairos/context/` package, adapted into tools by
+`api/kairos/agent/workspace_tools.py`.
+
+**G2, the sources.**
+
+- **Three tools, not four.** `agent_status` (Orca terminals), `recent_work` (git plus
+  Claude Code and Codex transcripts), `search_memory` (Claude Mem). Git and transcripts
+  are one tool because every question that wants one wants the other.
+- **Read-only is structural.** One runner executes commands. Only `orca terminal list`,
+  `orca terminal read`, `orca worktree list`, `git log` and `git status` pass, with
+  arguments of fixed shapes. Claude Mem's store is opened read-only.
+- **Claude Mem is read from SQLite, not through its worker or Chroma.** S3 found both
+  of those rank badly for a spoken question. Ranking here: full-text match, a relevance
+  floor, then nearness, kind (decisions and summaries first) and recency. Raw prompts
+  are left out. It is keyword matching, not meaning: no embeddings yet.
+- **Redaction is by pattern.** Vendor key shapes, secret-named assignments, bearer
+  tokens, URL credentials, and long opaque runs. It errs toward removing too much.
+- **Every source read took under half a second** on this Mac: a status lookup about
+  0.3 s for six terminals, recent work under 0.1 s, a memory search about 20 ms.
+- **In-process only.** The sources exist on the Mac, so this is off on Railway until the
+  broker's reverse connection (G7).
+
+**G3, the project read.**
+
+- **A deterministic resolver** (section 4.5): named, person, keyword, carry-over,
+  activity. It acts on one project when the lead is clear, reads two when it is close,
+  and covers everything when nothing stands out or only a time is named. It does not
+  ask: asking is still the `clarify` move's job.
+- **The registry file is outside git** (decision 15's recommended option, taken without
+  asking), seeded with Dean's person-to-project mappings.
+- **The focus snapshot is terminal activity only.** No frontmost app or window title:
+  that needs a macOS permission, and Phase A takes none.
+- **The context reader tier is in**, between evidence and facts. Its features and
+  `project_confidence` go on the trace but not into the bandit's feature map, whose
+  dimension is fixed by the stored posteriors.
+- **Up-front reads fire on narrow phrase patterns.** They will miss many phrasings; the
+  tool call is the fallback.
+
+**Not done.** No correction detector, no learning of the threshold (section 4.5), no
+Cursor or OpenCode transcripts, no people beyond where Dean typed their names.
+Records that Claude Mem labels with a version number are left out when a project is in
+scope. Checked offline through the full pipeline with the real sources and a fake
+model; not yet tried by voice.
+
 ---
 
 ## 11. Phases

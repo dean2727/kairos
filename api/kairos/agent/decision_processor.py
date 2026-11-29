@@ -37,13 +37,14 @@ from kairos.agent.settings import AgentSettings, agent_settings
 from kairos.agent.signals import TurnRecorder
 from kairos.agent.text_similarity import normalize_words, word_similarity
 from kairos.agent.turn_gate import TurnSettledFrame
-from kairos.context.session import ContextSession
+from kairos.context.session import ContextSession, TurnContext
 from kairos.decision.orchestrator import (
     Decision,
     DecisionRequest,
     RelationshipState,
     append_blocks,
     decide,
+    focus_block,
     pending_result_block,
     prefetched_block,
     tools_block,
@@ -51,6 +52,7 @@ from kairos.decision.orchestrator import (
 from kairos.decision.readers_llm import ReaderLLMClient
 from kairos.decision.readers_types import ReaderInput
 from kairos.memory import MemoryStore, TurnMemory
+from kairos.models import FeatureValue
 from kairos.repository import Repository, RepositoryError
 from kairos.sensei import SenseiCorpus
 
@@ -194,6 +196,9 @@ class DecisionProcessor(FrameProcessor):
             await self._settle_turn()
             await self._release_held_stop()
         self._listening = True
+        if self._context is not None:
+            # Refreshed while the person speaks, so the read of the turn waits on nothing.
+            self._context.warm()
 
     async def _on_final(self, frame: TranscriptionFrame) -> None:
         """Fold one Deepgram final into the open utterance without settling yet.
@@ -283,7 +288,11 @@ class DecisionProcessor(FrameProcessor):
         return " ".join(part for part in self._pending_parts if part)
 
     def _reader_input(
-        self, transcript: str, rephrase_rate: float, memory: TurnMemory
+        self,
+        transcript: str,
+        rephrase_rate: float,
+        memory: TurnMemory,
+        turn_context: TurnContext | None = None,
     ) -> ReaderInput:
         """Assemble what the readers may inspect for this turn.
 
@@ -297,6 +306,8 @@ class DecisionProcessor(FrameProcessor):
             rephrase_rate: Share of this session's turns that restated the
                 previous one, including this turn.
             memory: What this turn retrieved from the memory layer.
+            turn_context: What the context plane read for this turn, if its
+                sources are on. It feeds the context interpretation tier.
 
         Returns:
             The turn's :class:`ReaderInput`.
@@ -304,8 +315,10 @@ class DecisionProcessor(FrameProcessor):
         Raises:
             pydantic.ValidationError: If a measurement is not coercible.
         """
+        tiered = turn_context is not None and self._context.settings.context_reader_tier
         return ReaderInput(
             transcript=transcript,
+            context=turn_context.lines if tiered else [],
             facts=memory.facts,
             traits=memory.traits,
             prosody=self._timing.prosody(),
@@ -345,7 +358,11 @@ class DecisionProcessor(FrameProcessor):
         return state
 
     def _request(
-        self, transcript: str, rephrase_rate: float, memory: TurnMemory
+        self,
+        transcript: str,
+        rephrase_rate: float,
+        memory: TurnMemory,
+        turn_context: TurnContext | None = None,
     ) -> DecisionRequest:
         """Build the decision request for one read of this turn.
 
@@ -353,6 +370,7 @@ class DecisionProcessor(FrameProcessor):
             transcript: The text being read.
             rephrase_rate: This session's rephrase rate including this turn.
             memory: What this turn retrieved from the memory layer.
+            turn_context: What the context plane read for this turn, if any.
 
         Returns:
             The :class:`DecisionRequest` to hand the orchestrator.
@@ -364,7 +382,7 @@ class DecisionProcessor(FrameProcessor):
             user_id=self._user_id,
             session_id=self._session_id,
             turn_index=self._turn_index,
-            turn=self._reader_input(transcript, rephrase_rate, memory),
+            turn=self._reader_input(transcript, rephrase_rate, memory, turn_context),
             narrative=memory.narrative,
             relationship=self._relationship(memory),
         )
@@ -415,9 +433,6 @@ class DecisionProcessor(FrameProcessor):
             kairos.repository.RepositoryError: If theta cannot be read.
             kairos.config.ConfigError: If required settings are missing.
         """
-        if self._context is not None:
-            # A lookup called without a topic falls back to what was just said.
-            self._context.note_turn(transcript)
         if self._lookups is None:
             return await self._read(transcript, rephrase_rate)
         decision, found = await asyncio.gather(
@@ -448,14 +463,37 @@ class DecisionProcessor(FrameProcessor):
             kairos.repository.RepositoryError: If theta cannot be read.
             kairos.config.ConfigError: If required settings are missing.
         """
+        # Read against the workspace first: the project read feeds the readers.
+        turn_context = None if self._context is None else self._context.prepare(transcript)
         memory = await self._turn_memory(transcript)
-        return await decide(
-            self._request(transcript, rephrase_rate, memory),
+        decision = await decide(
+            self._request(transcript, rephrase_rate, memory, turn_context),
             self._repo,
             loaded_corpus=self._corpus,
             client=self._reader_client,
             model_slug=self._model_slug,
             persist=False,
+        )
+        if turn_context is None:
+            return decision
+        resolution = turn_context.resolution
+        # On the tape, not in phi: the bandit cannot yet learn from how sure the
+        # project read was, but the night shift will need it (plan 003, 4.5).
+        confidence = FeatureValue(
+            value=min(resolution.margin, 1.0),
+            reliability=1.0 if resolution.candidates else 0.0,
+        )
+        return decision.model_copy(
+            update={
+                "system_prompt": append_blocks(
+                    decision.system_prompt, focus_block(turn_context.lines)
+                ),
+                "raw_features": {**decision.raw_features, "project_confidence": confidence},
+                "calibrated_features": {
+                    **decision.calibrated_features,
+                    "project_confidence": confidence,
+                },
+            }
         )
 
     def _maybe_speculate(self, transcript: str) -> None:
@@ -576,6 +614,8 @@ class DecisionProcessor(FrameProcessor):
         timings = self._timing.prosody()
         self._timing.commit(timings)
 
+        if self._context is not None:
+            self._context.commit_turn(transcript)
         instruction = None if decision is None else self._turn_instruction(decision)
         if self._lookups is not None:
             self._lookups.note_turn(self._turn_index, instruction)

@@ -93,7 +93,7 @@ class ContextSettings(BaseSettings):
     memory_recency_half_life_days: float = Field(
         30.0, validation_alias="CONTEXT_MEMORY_RECENCY_HALF_LIFE_DAYS"
     )
-    resolver_min_score: float = Field(0.3, validation_alias="CONTEXT_RESOLVER_MIN_SCORE")
+    resolver_min_score: float = Field(0.2, validation_alias="CONTEXT_RESOLVER_MIN_SCORE")
     resolver_ask_margin: float = Field(0.25, validation_alias="CONTEXT_RESOLVER_ASK_MARGIN")
     resolver_weight_named: float = Field(1.0, validation_alias="CONTEXT_RESOLVER_WEIGHT_NAMED")
     resolver_weight_person: float = Field(0.9, validation_alias="CONTEXT_RESOLVER_WEIGHT_PERSON")

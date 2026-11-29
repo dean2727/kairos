@@ -28,9 +28,7 @@ class ReaderSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
 
     interpretation_samples: int = Field(3, validation_alias="READER_SAMPLES")
-    embedding_model: str = Field(
-        "BAAI/bge-small-en-v1.5", validation_alias="EMBEDDING_MODEL"
-    )
+    embedding_model: str = Field("BAAI/bge-small-en-v1.5", validation_alias="EMBEDDING_MODEL")
 
 
 @lru_cache
@@ -81,11 +79,14 @@ class ReaderInput(BaseModel):
 
     ``facts`` and ``traits`` are the retrieved memory texts for the tiered
     interpretation runs; empty lists mean the corresponding tier is skipped.
+    ``context`` is what is known about the person's workspace right now; it
+    feeds a tier of its own, between the turn alone and the facts.
     ``baselines`` maps feature names (e.g. ``"pause"``, ``"turn_count"``) to
     this user's own running statistics — never population norms.
     """
 
     transcript: str
+    context: list[str] = Field(default_factory=list)
     facts: list[str] = Field(default_factory=list)
     traits: list[str] = Field(default_factory=list)
     prosody: ProsodyTimings | None = None
