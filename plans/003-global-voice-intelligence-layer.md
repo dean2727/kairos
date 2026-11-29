@@ -815,6 +815,37 @@ S6 is the cheapest high-value one: it runs offline, today, on data that already 
 **What to do next:** Dean scores S3. Phase A started on 2026-11-29 with G1: its two
 gating spikes (S1, S2) are done and decision 2 is made.
 
+### 10.2 G1 as built (2026-11-29)
+
+Code: `api/kairos/agent/tools.py`, `lookups.py`, `dev_tools.py`, and
+`decide_async_result` in `api/kairos/decision/orchestrator.py`. The S1 spike is removed.
+
+- **Three paths.** Up front (alongside the readers), quick (the reply waits), slow (the
+  conversation carries on). Section 3.2's table, with "instant" generalised to any read
+  a tool can choose from the words alone.
+- **`async_result` is decided where the inference is triggered, not in the tool
+  handler.** S1 put the reporting instruction in the handler. As built, a processor
+  after the model installs it immediately ahead of the context frame that triggers the
+  report. Installed in the handler it would sit in force for the up to 64 s a result
+  waits behind speech, and a turn in between would replace it.
+- **Gap 1.** A result that lands while Dean is speaking has no decision of its own. The
+  turn that follows carries it, under an added instruction to give the result and to
+  confirm or correct any guess. No `async_result` row is written for it.
+- **Gap 2.** After the report is generated the turn's instruction is put back.
+- **Gap 3.** A fixed line is spoken when a lookup starts. It is not a decision and has
+  no trace row: `while_waiting` is not built, because its one real choice (recall
+  prompt or acknowledgment) needs `prior_exposure` and decision 14.
+- **Only fake tools exist.** `TOOLS_DEV` offers two that return fixed sentences. Real
+  sources are G2.
+- **Checked offline only.** Every path was driven through the real aggregators with a
+  fake model. No live voice session has run on this code.
+- **Found on the way: the turn's playbook reaches the model before the turn's inference
+  by a margin, not by construction.** The instruction is an ordinary frame and the
+  turn-end is a system frame that overtakes it. It arrives first today because the
+  trace write (6 to 23 ms in the S1 logs) happens between the two. With an instant
+  write the reply runs on the previous turn's playbook. This predates G1 and is not
+  fixed here.
+
 ---
 
 ## 11. Phases
