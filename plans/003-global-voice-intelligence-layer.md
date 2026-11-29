@@ -418,6 +418,54 @@ next.
 - **Still read-only.** Kairos speaks or shows the checked instruction. It does not
   send it; `orca terminal send` stays outside the allowlist.
 
+### 4.5 From a vague question to the right project
+
+Added on 2026-11-29. Dean's questions will often not name a project. They name a
+person, a day, or "that thing". Every project on the Mac is in scope (decision 4), so
+picking the right one is Kairos's job, and Dean wants the picking to adapt to him.
+
+- **Anchors, not project names.** The registry (section 4.2) gets a second table:
+  entities that point at projects. People come first (a colleague's name means one
+  project), then features and recurring nouns. A time anchor ("yesterday", "this
+  morning") means no single project: gather that window's work across all of them.
+  Spike S3 found that neither memory path parses time phrases, so the resolver does.
+- **Seeded by Dean, then learned.** He gave the first person-to-project mappings by
+  hand. They stay outside git, because they name real people and this repository may
+  become public. After that, entities come from the sources and from his corrections.
+- **Three ways to act on a read, chosen by its margin.** Guess, and name the project in
+  the answer. Read both candidates when the reads are cheap. Ask. Naming the project
+  makes a wrong guess cost one short correction.
+- **Two things learn, from the same events.**
+  - *Knowing.* A correction adds or re-weights an entity mapping. It applies at once
+    within the session; the durable registry is re-derived from the tape (standing
+    rule 4).
+  - *Asking sooner or later.* One threshold on the margin, below which Kairos asks. It
+    starts from arithmetic (an ask costs one round trip; a wrong guess costs the wrong
+    answer plus a correction) and moves with outcomes.
+
+  As the resolver improves, guessing earns more and the threshold falls on its own.
+  That is "whichever leads to higher reward" without choosing between the two by hand.
+- **Reward is time to an answer he does not correct.** Measured on the tape, from the
+  end of his question to the end of the first answer that draws no correction. An ask
+  adds a round trip; a wrong guess adds more. Impatience counts as behavior (cutting
+  off a clarifying question, a clipped reply, a repeat), never as the model's opinion
+  of his mood (standing rule 5).
+- **What is missing today.**
+  1. The bandit has no feature for how sure the project read is, so it could only
+     learn to ask more or less overall.
+  2. There is no detector for a correction.
+  3. Nothing learns yet. `record_outcome` exists, and no live path or scheduled job
+     calls it (N16 and N17 are not built). Until the night shift runs, the threshold
+     is a configured constant and only the resolver adapts.
+- **Few examples.** Ambiguous questions will number tens a week. One threshold with a
+  strong prior can learn from that; a new feature across six arms cannot, yet.
+- **People are thin in G2's sources.** A person appears only where Dean typed the name
+  to an agent. What that person said in chat, meetings or mail is out of reach until
+  one of those becomes a source.
+
+The resolver and the entity table are G3's work. The threshold's learning waits on
+G13.
+
 ---
 
 ## 5. Remote Mac observation (handoff section C)
@@ -965,14 +1013,18 @@ Decided on 2026-11-29:
   readers, so it overlaps the second the turn already spends on them (decision 2,
   after spike S8).
 
+- **Every project on the Mac is observable.** None is excluded (decision 4). The plan
+  is to redact anything that looks like a key or token before it leaves the Mac.
+- **Kairos works out which project a question is about, and adapts how.** Asking for
+  clarity sooner, or knowing without asking: whichever earns more (section 4.5).
+
 Still open:
 
 1. **Topology.** Cloud agent with a Mac broker (recommended), or agent on the Mac mini.
 2. **Scope of the decision layer.** Decided on 2026-11-29, above.
 3. **Navigation.** Scroll and raise only (recommended), or click-to-navigate for named
    apps.
-4. **What may leave the Mac.** Which apps, paths, and projects are observable, and
-   whether any project is excluded outright.
+4. **What may leave the Mac.** Decided on 2026-11-29, above.
 5. **Prompts as tape.** Import all of Claude Mem's prompts, selected projects, or none.
 6. **Who decides what is worth remembering.** A Mirror annotation per topic
    (recommended), or a rule.
@@ -995,6 +1047,11 @@ Still open:
     or only past the recurrence threshold (recommended, so that it stays rare). And
     whether it fires when he is in a bind: it costs no time, but it does ask for
     attention.
+15. **Where the first person-to-project mappings live.** A local file outside git
+    (recommended), or the database.
+16. **When the ask-or-guess threshold learns.** Nightly, with the night shift
+    (recommended, it is how everything else here learns, and it pulls N16 and N17
+    forward), or inside a session.
 
 ---
 
