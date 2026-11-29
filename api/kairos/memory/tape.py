@@ -12,7 +12,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
-from kairos.models import Signal, Trace
+from kairos.models import DecisionKind, Signal, Trace
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +41,14 @@ def _render_turn(index: int, trace: Trace, signals: list[Signal]) -> str:
     Raises:
         TypeError: If the trace fields are not the declared types.
     """
-    lines = [f"[{index}] user: {trace.transcript}"]
-    if trace.response:
-        arm = trace.chosen_arm or "unknown"
-        lines.append(f"    kairos ({arm}): {trace.response}")
+    if trace.decision_kind is DecisionKind.ASYNC_RESULT:
+        # Nobody spoke on this row, so it must not render as something the user said.
+        lines = [f"[{index}] kairos (lookup result): {trace.response or ''}"]
+    else:
+        lines = [f"[{index}] user: {trace.transcript}"]
+        if trace.response:
+            arm = trace.chosen_arm or "unknown"
+            lines.append(f"    kairos ({arm}): {trace.response}")
     if signals:
         rendered = ", ".join(signal.detector for signal in signals)
         lines.append(f"    signals: {rendered}")

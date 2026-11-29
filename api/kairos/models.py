@@ -56,6 +56,17 @@ class CommitmentStatus(StrEnum):
     OPEN = "open"
 
 
+class DecisionKind(StrEnum):
+    """What prompted a trace row.
+
+    A row is no longer always "the person said something": a lookup result
+    landing is also a point where Kairos decides what to say.
+    """
+
+    UTTERANCE = "utterance"
+    ASYNC_RESULT = "async_result"
+
+
 class ChannelPrecision(BaseModel):
     """Precision decomposed by provenance channel — channels never merge.
 
@@ -124,7 +135,9 @@ class Trace(BaseModel):
     user_id: uuid.UUID
     session_id: uuid.UUID
     turn_index: int
+    # Empty on an ``async_result`` row: nobody spoke, a lookup came back.
     transcript: str
+    decision_kind: DecisionKind = DecisionKind.UTTERANCE
     raw_features: dict[str, FeatureValue] = Field(default_factory=dict)
     calibrated_features: dict[str, FeatureValue] = Field(default_factory=dict)
     # Signal -> calibrator version, so a night refit stays attributable to the

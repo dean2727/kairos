@@ -27,7 +27,7 @@ from sqlalchemy import select
 from kairos.db.engine import build_engine, build_session_factory
 from kairos.db.orm import TraceRow
 from kairos.logging_conf import setup_logging
-from kairos.models import FeatureValue, Signal, Trace
+from kairos.models import DecisionKind, FeatureValue, Signal, Trace
 from kairos.repository import PostgresRepository, Repository, RepositoryError
 
 logger = logging.getLogger(__name__)
@@ -143,7 +143,8 @@ def _print_turn(trace: Trace, signals: Iterable[Signal]) -> None:
     """
     total_ms = trace.stage_latency_ms.get("total")
     timing = "" if total_ms is None else f"  decided in {total_ms:.1f}ms"
-    print(f"\nturn {trace.turn_index}  {trace.created_at:%H:%M:%S}{timing}")
+    kind = "" if trace.decision_kind is DecisionKind.UTTERANCE else f"  [{trace.decision_kind}]"
+    print(f"\nturn {trace.turn_index}  {trace.created_at:%H:%M:%S}{timing}{kind}")
     print(f"  you      {trace.transcript or '—'}")
     print(f"  move     {trace.chosen_arm or '—'}  (of {len(trace.gated_arms)} allowed)")
     print(f"  draws    {_format_draws(trace.draws, trace.chosen_arm)}")
