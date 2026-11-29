@@ -30,10 +30,11 @@ class DevQuickLookup(VoiceTool):
     name = "quick_test_lookup"
     description = (
         "Run the quick test lookup. Call this when the person asks you to run the quick "
-        "test lookup or the quick lookup."
+        "test lookup or the quick lookup. It needs no arguments: call it straight away."
     )
-    properties = {"query": {"type": "string", "description": "What to look up."}}
-    required = ("query",)
+    # Optional on purpose: a required query made the model ask what to look up
+    # whenever the person named the tool without saying what for.
+    properties = {"query": {"type": "string", "description": "What to look up, if said."}}
     speed = ToolSpeed.QUICK
 
     async def run(self, arguments: Mapping[str, Any]) -> str:
@@ -75,11 +76,12 @@ class DevSlowLookup(VoiceTool):
     name = "slow_test_lookup"
     description = (
         "Start the slow test lookup. Call this when the person asks you to run the slow "
-        "test lookup or the slow lookup. It runs in the background and its result arrives "
-        "later as a separate message."
+        "test lookup or the slow lookup. It needs no arguments: call it straight away. It "
+        "runs in the background and its result arrives later as a separate message."
     )
-    properties = {"query": {"type": "string", "description": "What to look up."}}
-    required = ("query",)
+    # Optional on purpose: a required query made the model ask what to look up
+    # whenever the person named the tool without saying what for.
+    properties = {"query": {"type": "string", "description": "What to look up, if said."}}
     speed = ToolSpeed.SLOW
 
     def __init__(self, delay_s: float) -> None:
