@@ -33,7 +33,6 @@ from kairos.agent.prosody import SessionTimingTracker
 from kairos.agent.session import AgentSession
 from kairos.agent.settings import AgentSettings, agent_settings
 from kairos.agent.signals import TurnRecorder
-from kairos.agent.spike_async_tool import SpikeLoggingLLMService, wire_spike_tool
 from kairos.agent.stt import build_stt_service
 from kairos.agent.turn_gate import TurnGate
 from kairos.config import OpenRouterSettings, VoiceSettings, openrouter_settings, voice_settings
@@ -46,16 +45,12 @@ logger = logging.getLogger(__name__)
 _MS_PER_S = 1000.0
 
 
-def _build_llm(
-    models: OpenRouterSettings, llm_class: type[OpenRouterLLMService] = OpenRouterLLMService
-) -> OpenRouterLLMService:
+def _build_llm(models: OpenRouterSettings) -> OpenRouterLLMService:
     """Build the main conversational model service.
 
     Args:
         models: OpenRouter settings supplying the key, slug, temperature, and
             token cap.
-        llm_class: Service class to build; the async-tool spike swaps in a
-            logging subclass.
 
     Returns:
         The configured :class:`OpenRouterLLMService`. Its system instruction is
@@ -64,7 +59,7 @@ def _build_llm(
     Raises:
         kairos.config.ConfigError: If OpenRouter settings are missing.
     """
-    return llm_class(
+    return OpenRouterLLMService(
         api_key=models.api_key.get_secret_value(),
         base_url=models.base_url,
         settings=OpenRouterLLMService.Settings(
@@ -197,14 +192,8 @@ async def run_session(
         reader_client=reader_client,
         model_slug=model_slug,
     )
-    if agent.spike_async_tool:
-        llm = _build_llm(llm_settings, SpikeLoggingLLMService)
-        context = await wire_spike_tool(llm, agent)
-    else:
-        llm = _build_llm(llm_settings)
-        context = LLMContext()
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
-        context, user_params=_user_aggregator_params(agent)
+        LLMContext(), user_params=_user_aggregator_params(agent)
     )
 
     pipeline = Pipeline(
@@ -214,7 +203,7 @@ async def run_session(
             build_stt_service(settings=agent, voice=keys),
             decision,
             user_aggregator,
-            llm,
+            _build_llm(llm_settings),
             ResponseRecorder(recorder=recorder),
             _build_tts(settings=agent, keys=keys),
             transport.output(),

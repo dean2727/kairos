@@ -60,13 +60,6 @@ class AgentSettings(BaseSettings):
         greeting: Line spoken on join. Empty by default: an opening line is a
             performance, and the agent has nothing to say before it is spoken
             to.
-        spike_async_tool: Plan 003 spike (section 3.2). Registers one fake
-            asynchronous tool and logs the system instruction at every
-            inference. Off by default; off leaves the pipeline untouched.
-        spike_async_tool_delay_s: How long the fake tool sleeps before its
-            result lands.
-        spike_async_tool_install_report: When the fake tool's result lands,
-            install a neutral reporting instruction before delivering it.
     """
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
@@ -97,11 +90,6 @@ class AgentSettings(BaseSettings):
     silent_turn_timeout_ms: int = Field(4000, validation_alias="SILENT_TURN_TIMEOUT_MS")
     idle_timeout_s: int = Field(300, validation_alias="SESSION_IDLE_TIMEOUT_S")
     greeting: str = Field("", validation_alias="GREETING")
-    spike_async_tool: bool = Field(False, validation_alias="SPIKE_ASYNC_TOOL")
-    spike_async_tool_delay_s: float = Field(20.0, validation_alias="SPIKE_ASYNC_TOOL_DELAY_S")
-    spike_async_tool_install_report: bool = Field(
-        False, validation_alias="SPIKE_ASYNC_TOOL_INSTALL_REPORT"
-    )
 
 
 @lru_cache

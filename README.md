@@ -258,21 +258,6 @@ the empty `label` column with one of `recall_gap`, `deepening`, `verification`,
 `context_reestablishment`, `operational_lookup` (plan 003 §7.1). Thresholds and
 the question filter's length bounds are `REASK_*` in `.env.example`.
 
-### Async tool spike (plan 003 §3.2, spike S1)
-
-Off by default. `SPIKE_ASYNC_TOOL=true` gives the voice model one fake asynchronous
-tool, `slow_lookup`, which sleeps `SPIKE_ASYNC_TOOL_DELAY_S` and returns a fixed
-string, and logs every system-instruction install, bot start/stop speaking, and
-inference with the instruction active at that moment. All lines carry `[spike-async]`:
-
-```bash
-SPIKE_ASYNC_TOOL=true make api                                       # Q1 and Q3
-SPIKE_ASYNC_TOOL=true SPIKE_ASYNC_TOOL_INSTALL_REPORT=true make api  # Q2
-grep '\[spike-async\]' api/logs/kairos.log
-```
-
-Ask Kairos to "run the slow lookup". The result lands later and triggers its own inference.
-
 ### The Mirror (N13)
 
 The editable "what Kairos has learned about you" page, at
