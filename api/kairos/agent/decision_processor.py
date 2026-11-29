@@ -37,6 +37,7 @@ from kairos.agent.settings import AgentSettings, agent_settings
 from kairos.agent.signals import TurnRecorder
 from kairos.agent.text_similarity import normalize_words, word_similarity
 from kairos.agent.turn_gate import TurnSettledFrame
+from kairos.context.session import ContextSession
 from kairos.decision.orchestrator import (
     Decision,
     DecisionRequest,
@@ -92,6 +93,7 @@ class DecisionProcessor(FrameProcessor):
         memory: MemoryStore | None = None,
         lookups: LookupCoordinator | None = None,
         llm: FrameProcessor | None = None,
+        context: ContextSession | None = None,
         **kwargs,
     ) -> None:
         """Wire the decision layer into a session's pipeline.
@@ -115,6 +117,8 @@ class DecisionProcessor(FrameProcessor):
             llm: The model service. Given, each turn's instruction is queued
                 on it directly, which fixes its order against the turn's
                 inference. Omitted, the instruction travels down the pipeline.
+            context: The session's view of Dean's workspace, when the context
+                sources are on.
             **kwargs: Forwarded to :class:`FrameProcessor`.
 
         Raises:
@@ -133,6 +137,7 @@ class DecisionProcessor(FrameProcessor):
         self._memory = memory if memory is not None else MemoryStore(repo, user_id)
         self._lookups = lookups
         self._llm = llm
+        self._context = context
         self._turn_index = 0
         self._rephrase_count = 0
         self._previous_transcript = ""
@@ -410,6 +415,9 @@ class DecisionProcessor(FrameProcessor):
             kairos.repository.RepositoryError: If theta cannot be read.
             kairos.config.ConfigError: If required settings are missing.
         """
+        if self._context is not None:
+            # A lookup called without a topic falls back to what was just said.
+            self._context.note_turn(transcript)
         if self._lookups is None:
             return await self._read(transcript, rephrase_rate)
         decision, found = await asyncio.gather(

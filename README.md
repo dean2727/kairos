@@ -311,6 +311,43 @@ With the web client running (`make web`), say each of these and listen:
 `make show-tape` marks the reports from step 3 with `[async_result]`. Acknowledgment
 wording, timeouts and the up-front budget are `TOOL_*` in `.env.example`.
 
+### Real sources (plan 003, G2)
+
+With `CONTEXT_SOURCES=true`, Kairos can read your workspace on this Mac through three
+tools. All are read-only, all say where an answer came from and how old it is, and
+everything they return is stripped of anything shaped like a key or token first.
+
+| Tool | Reads | Answers |
+| --- | --- | --- |
+| `agent_status` | Orca terminals | "What is that agent doing?", "Is it done?" |
+| `recent_work` | git and the agents' session transcripts (Claude Code, Codex) | "What did I do yesterday?", "Did that get pushed?", "Catch me up" |
+| `search_memory` | Claude Mem's summaries, ranked by Kairos | "What did we decide about X?", "Where did we land on Y?" |
+
+Read-only is enforced in one place, [runner.py](api/kairos/context/runner.py): only
+`orca terminal list`, `orca terminal read`, `orca worktree list`, `git log` and
+`git status` can be run, with arguments of fixed shapes. `orca terminal send`, a `git`
+write, or an unlisted flag is refused before any process starts. Claude Mem's database
+is opened read-only.
+
+The sources only exist on the Mac, so this stays off on Railway.
+
+```bash
+CONTEXT_SOURCES=true make api
+```
+
+```bash
+grep '\[lookup\]\|context sources\|redacted' api/logs/kairos.log | tail -30
+```
+
+Things to say, with the web client running (`make web`):
+
+1. "What are my agents doing?" You hear "One sec.", then each live terminal: project,
+   agent, and whether it is working, finished or unclear.
+2. "What did I do in Kairos today?" You hear today's commits and how recent agent
+   sessions ended.
+3. "Where did we land on the wake word in Kairos?" You hear a decision from Claude Mem,
+   described as a summary, with its age.
+
 ### The Mirror (N13)
 
 The editable "what Kairos has learned about you" page, at

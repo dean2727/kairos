@@ -39,7 +39,11 @@ from kairos.agent.signals import TurnRecorder
 from kairos.agent.stt import build_stt_service
 from kairos.agent.tools import VoiceTool
 from kairos.agent.turn_gate import TurnGate
+from kairos.agent.workspace_tools import context_tools
 from kairos.config import OpenRouterSettings, VoiceSettings, openrouter_settings, voice_settings
+from kairos.context.errors import ContextError
+from kairos.context.session import ContextSession
+from kairos.context.settings import context_settings
 from kairos.decision.readers_llm import ReaderLLMClient
 from kairos.repository import Repository
 from kairos.sensei import SenseiCorpus
@@ -98,14 +102,32 @@ def _build_tts(*, settings: AgentSettings, keys: VoiceSettings) -> ElevenLabsTTS
     )
 
 
-def _session_tools(settings: AgentSettings) -> list[VoiceTool]:
+async def _session_context() -> ContextSession | None:
+    """Open the context plane for this session, if it is switched on.
+
+    Returns:
+        The session's view of Dean's workspace, or ``None`` when the sources
+        are off or could not be set up. A broken registry file must not cost
+        a conversation, so the session then runs without them.
+
+    Raises:
+        kairos.config.ConfigError: If context settings fail validation.
+    """
+    if not context_settings().context_sources:
+        return None
+    try:
+        return await ContextSession.create()
+    except ContextError:
+        logger.exception("context sources could not be set up; running without them")
+        return None
+
+
+def _session_tools(settings: AgentSettings, context: ContextSession | None) -> list[VoiceTool]:
     """Collect the read-only tools this session offers the model.
 
-    Only the fake dev tools exist so far; real sources arrive with the context
-    broker (plan 003, G2) and are added here.
-
     Args:
-        settings: Agent settings saying which tool sets are switched on.
+        settings: Agent settings saying whether the fake dev tools are on.
+        context: The context plane, when its sources are on.
 
     Returns:
         The session's tools; empty when none are switched on.
@@ -113,7 +135,10 @@ def _session_tools(settings: AgentSettings) -> list[VoiceTool]:
     Raises:
         ValueError: If a tool is configured with an invalid value.
     """
-    return dev_tools(settings) if settings.tools_dev else []
+    return [
+        *(dev_tools(settings) if settings.tools_dev else []),
+        *(context_tools(context) if context is not None else []),
+    ]
 
 
 def _user_aggregator_params(settings: AgentSettings) -> LLMUserAggregatorParams:
@@ -197,7 +222,8 @@ async def run_session(
 
     timing = SessionTimingTracker()
     recorder = TurnRecorder(user_id=session.user_id, repo=repo)
-    tools = _session_tools(agent)
+    workspace = await _session_context()
+    tools = _session_tools(agent, workspace)
     # No tools means no coordinator and no watcher: the pipeline is as it was.
     lookups = (
         LookupCoordinator(
@@ -233,6 +259,7 @@ async def run_session(
         model_slug=model_slug,
         lookups=lookups,
         llm=llm,
+        context=workspace,
     )
     after_llm: list[FrameProcessor] = [ResponseRecorder(recorder=recorder)]
     if lookups is None:
