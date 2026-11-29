@@ -837,8 +837,15 @@ Code: `api/kairos/agent/tools.py`, `lookups.py`, `dev_tools.py`, and
   prompt or acknowledgment) needs `prior_exposure` and decision 14.
 - **Only fake tools exist.** `TOOLS_DEV` offers two that return fixed sentences. Real
   sources are G2.
-- **Checked offline only.** Every path was driven through the real aggregators with a
-  fake model. No live voice session has run on this code.
+- **Checked offline, then live on 2026-11-29.** Offline, every path was driven through
+  the real aggregators with a fake model. Live, by voice with the dev tools: the up-front
+  read took 201 ms; the quick lookup was acknowledged and answered in the same turn; the
+  slow one was acknowledged, landed 20 s later, was reported unprompted on its own
+  `async_result` row, and the turn's instruction was put back. Not yet tried live: a
+  result landing while the mic is open (gap 1).
+- **The first live try exposed a tool-design rule.** A required argument the person did
+  not say ("run the quick test lookup") made the model ask for it instead of calling the
+  tool. Real tools in G2 should require only what Dean will actually say.
 - **Found on the way: the turn's playbook reaches the model before the turn's inference
   by a margin, not by construction.** The instruction is an ordinary frame and the
   turn-end is a system frame that overtakes it. It arrives first today because the
@@ -846,7 +853,7 @@ Code: `api/kairos/agent/tools.py`, `lookups.py`, `dev_tools.py`, and
   write the reply runs on the previous turn's playbook. This predates G1. **Fixed on
   2026-11-29:** the decision processor now queues the instruction on the model service
   itself, so it is ahead of the turn's inference by construction. Checked offline with
-  instant trace writes; not yet confirmed in a live session.
+  instant trace writes, and ran in the live session above.
 
 ---
 
