@@ -15,3 +15,15 @@ class TranscriptTimingError(AgentError):
 
 class DecisionDispatchError(AgentError):
     """Raised when the per-turn decision cannot be resolved for a turn."""
+
+
+class ToolError(AgentError):
+    """Base error for tools on the speech path."""
+
+
+class ToolFailedError(ToolError):
+    """Raised by a tool when its source cannot answer; the message is safe to speak."""
+
+
+class ToolRegistrationError(ToolError):
+    """Raised when a session's tool set is invalid (for example, a repeated name)."""

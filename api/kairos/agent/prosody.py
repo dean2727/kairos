@@ -50,6 +50,7 @@ class _TurnTiming:
     segment_start: float | None = None
     opened_at: float | None = None
     closed_at: float | None = None
+    first_audio_taken: bool = False
 
 
 def _normalize(word: str) -> str:
@@ -160,18 +161,33 @@ class SessionTimingTracker:
     def record_first_audio_latency(self) -> float | None:
         """Record speech-end to first-audio for the turn just answered.
 
+        A turn has one first audio. Later speech in the same turn (the answer
+        after an acknowledgment, a lookup reported afterwards) is not a sample.
+
         Returns:
             The measured latency in milliseconds, or ``None`` when the turn's
-            speech end was never marked.
+            speech end was never marked or its first audio was already taken.
 
         Raises:
             OSError: If the monotonic clock is unavailable (effectively never).
         """
-        if self._turn.closed_at is None:
+        if self._turn.closed_at is None or self._turn.first_audio_taken:
             return None
+        self._turn.first_audio_taken = True
         latency_ms = (time.monotonic() - self._turn.closed_at) * _MS_PER_S
         self._first_audio_ms.append(latency_ms)
         return latency_ms
+
+    def skip_first_audio(self) -> None:
+        """Rule the next speech out as this turn's first audio.
+
+        Called before Kairos speaks for a reason other than answering the turn,
+        so a lookup reported a minute later is not timed as a slow answer.
+
+        Raises:
+            AttributeError: Never; the turn state always exists.
+        """
+        self._turn.first_audio_taken = True
 
     def first_audio_percentile(
         self, percentile: float = 0.95, *, cold_start_allowance_ms: float = 0.0

@@ -13,6 +13,7 @@ is a real-time measurement of what the current move cost the user.
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -101,6 +102,7 @@ class TurnGate(FrameProcessor):
         events: TurnEvents,
         notifier: TurnStateNotifier | None = None,
         settings: AgentSettings | None = None,
+        reply_pending: Callable[[], bool] | None = None,
         **kwargs,
     ) -> None:
         """Create the gate.
@@ -111,6 +113,9 @@ class TurnGate(FrameProcessor):
             notifier: Where turn states are published for the client's UI;
                 notifications are dropped when omitted.
             settings: Agent settings; loaded from the environment when omitted.
+            reply_pending: Says whether more of the reply is still coming when
+                speech stops (a lookup was acknowledged and not yet answered).
+                Omitted, speech stopping always ends the reply.
             **kwargs: Forwarded to :class:`FrameProcessor`.
 
         Raises:
@@ -122,6 +127,7 @@ class TurnGate(FrameProcessor):
         self._events = events
         self._notifier = notifier or NullNotifier()
         self._settings = settings or agent_settings()
+        self._reply_pending = reply_pending
         self._mic_open = False
         self._bot_speaking = False
         self._bot_started_at: float | None = None
@@ -298,9 +304,19 @@ class TurnGate(FrameProcessor):
         elif isinstance(frame, BotStoppedSpeakingFrame) and self._bot_speaking:
             self._bot_speaking = False
             self._timing.note_bot_stopped_speaking()
-            if not self._interrupted:
+            more_coming = self._reply_pending is not None and self._reply_pending()
+            if not self._interrupted and not more_coming:
                 await self._events.on_response_completed()
             self._interrupted = False
-            await self._notifier.notify_state(TurnState.IDLE)
+            if more_coming and not self._mic_open:
+                # Only the acknowledgment ended; the looked-up answer is still on its way.
+                await self._notifier.notify_state(TurnState.RESPONDING)
+                await self._arm_idle_watchdog(
+                    self._settings.tool_quick_timeout_s * _MS_PER_S
+                    + self._settings.first_audio_budget_ms,
+                    "a lookup was acknowledged but never answered",
+                )
+            else:
+                await self._notifier.notify_state(TurnState.IDLE)
 
         await self.push_frame(frame, direction)

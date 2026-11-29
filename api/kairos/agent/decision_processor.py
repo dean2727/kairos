@@ -31,12 +31,22 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.settings import LLMSettings
 
+from kairos.agent.lookups import LookupCoordinator
 from kairos.agent.prosody import SessionTimingTracker
 from kairos.agent.settings import AgentSettings, agent_settings
 from kairos.agent.signals import TurnRecorder
 from kairos.agent.text_similarity import normalize_words, word_similarity
 from kairos.agent.turn_gate import TurnSettledFrame
-from kairos.decision.orchestrator import Decision, DecisionRequest, RelationshipState, decide
+from kairos.decision.orchestrator import (
+    Decision,
+    DecisionRequest,
+    RelationshipState,
+    append_blocks,
+    decide,
+    pending_result_block,
+    prefetched_block,
+    tools_block,
+)
 from kairos.decision.readers_llm import ReaderLLMClient
 from kairos.decision.readers_types import ReaderInput
 from kairos.memory import MemoryStore, TurnMemory
@@ -80,6 +90,7 @@ class DecisionProcessor(FrameProcessor):
         reader_client: ReaderLLMClient | None = None,
         model_slug: str | None = None,
         memory: MemoryStore | None = None,
+        lookups: LookupCoordinator | None = None,
         **kwargs,
     ) -> None:
         """Wire the decision layer into a session's pipeline.
@@ -98,6 +109,8 @@ class DecisionProcessor(FrameProcessor):
                 defaults to the configured reader slug.
             memory: Memory store override (inject a fake in tests); defaults
                 to this user's digests, loaded lazily on the first decision.
+            lookups: The session's lookup coordinator, when tools are on
+                offer. Omitted, turns are decided exactly as before.
             **kwargs: Forwarded to :class:`FrameProcessor`.
 
         Raises:
@@ -114,6 +127,7 @@ class DecisionProcessor(FrameProcessor):
         self._reader_client = reader_client
         self._model_slug = model_slug
         self._memory = memory if memory is not None else MemoryStore(repo, user_id)
+        self._lookups = lookups
         self._turn_index = 0
         self._rephrase_count = 0
         self._previous_transcript = ""
@@ -373,6 +387,41 @@ class DecisionProcessor(FrameProcessor):
     async def _decide(self, transcript: str, rephrase_rate: float) -> Decision:
         """Run one decision without writing it to the tape.
 
+        With tools on offer, the lookups that can be chosen from the words
+        alone start here, at the same moment as the readers, so they overlap
+        a wait the turn already has (plan 003, decision 2).
+
+        Args:
+            transcript: The text to read.
+            rephrase_rate: This session's rephrase rate including this turn.
+
+        Returns:
+            The resulting :class:`Decision`; with tools on offer, its prompt
+            also carries the tool guidance and whatever was read up front.
+
+        Raises:
+            kairos.decision.orchestrator.OrchestratorError: If the prompt
+                cannot be compiled.
+            kairos.repository.RepositoryError: If theta cannot be read.
+            kairos.config.ConfigError: If required settings are missing.
+        """
+        if self._lookups is None:
+            return await self._read(transcript, rephrase_rate)
+        decision, found = await asyncio.gather(
+            self._read(transcript, rephrase_rate), self._lookups.prefetch(transcript)
+        )
+        return decision.model_copy(
+            update={
+                "system_prompt": append_blocks(
+                    decision.system_prompt, tools_block(), prefetched_block(found.texts)
+                ),
+                "stage_latency_ms": {**decision.stage_latency_ms, "prefetch": found.elapsed_ms},
+            }
+        )
+
+    async def _read(self, transcript: str, rephrase_rate: float) -> Decision:
+        """Retrieve memory, run the readers, and draw the move for one transcript.
+
         Args:
             transcript: The text to read.
             rephrase_rate: This session's rephrase rate including this turn.
@@ -514,13 +563,15 @@ class DecisionProcessor(FrameProcessor):
         timings = self._timing.prosody()
         self._timing.commit(timings)
 
-        if decision is not None:
+        instruction = None if decision is None else self._turn_instruction(decision)
+        if self._lookups is not None:
+            self._lookups.note_turn(self._turn_index, instruction)
+
+        if decision is not None and instruction is not None:
             # The delta only replaces the system instruction, so the playbook
             # for this turn lands without touching the conversation history.
             await self.push_frame(
-                LLMUpdateSettingsFrame(
-                    delta=LLMSettings(system_instruction=decision.system_prompt)
-                ),
+                LLMUpdateSettingsFrame(delta=LLMSettings(system_instruction=instruction)),
                 FrameDirection.DOWNSTREAM,
             )
             await self._record(decision, transcript, is_rephrase)
@@ -534,6 +585,34 @@ class DecisionProcessor(FrameProcessor):
         # Even a failed decision proceeds to the LLM on the previous prompt,
         # so an answer is coming either way.
         await self.push_frame(TurnSettledFrame(has_content=True), FrameDirection.UPSTREAM)
+
+    def _turn_instruction(self, decision: Decision) -> str:
+        """Finish the turn's instruction with any lookup result still unspoken.
+
+        A slow lookup that lands while the person is speaking triggers no
+        reply of its own, so the reply to what they said has to carry it.
+
+        Args:
+            decision: The turn's decision.
+
+        Returns:
+            The instruction to install for this turn.
+
+        Raises:
+            kairos.decision.readers_errors.PromptNotFoundError: If the
+                pending-result prompt file is missing.
+        """
+        if self._lookups is None:
+            return decision.system_prompt
+        waiting = self._lookups.take_landed()
+        if not waiting:
+            return decision.system_prompt
+        logger.info(
+            "[lookup] %d result(s) landed while the person was speaking; turn %d carries them",
+            len(waiting),
+            self._turn_index,
+        )
+        return append_blocks(decision.system_prompt, pending_result_block())
 
     async def _record(self, decision: Decision, transcript: str, is_rephrase: bool) -> None:
         """Write the turn's trace row and any signal it already carries.

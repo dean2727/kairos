@@ -13,7 +13,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from functools import lru_cache
 
@@ -26,13 +26,17 @@ from kairos.decision.calibration import CalibrationRegistry, default_registry
 from kairos.decision.gate import GateContext, feasible_arms, gate_settings
 from kairos.decision.readers import ReaderInput, extract_features
 from kairos.decision.readers_llm import ReaderLLMClient, load_prompt
-from kairos.models import FeatureValue, Trace
+from kairos.models import DecisionKind, FeatureValue, Trace
 from kairos.repository import Repository
 from kairos.sensei import SenseiCorpus, load_corpus
 
 logger = logging.getLogger(__name__)
 
 _SYSTEM_PROMPT_NAME = "system"
+_ASYNC_RESULT_PROMPT_NAME = "async_result"
+_TOOLS_PROMPT_NAME = "tools"
+_PREFETCHED_PROMPT_NAME = "prefetched_context"
+_PENDING_RESULT_PROMPT_NAME = "pending_result"
 
 
 class OrchestratorError(Exception):
@@ -85,8 +89,30 @@ class DecisionRequest(BaseModel):
     relationship: RelationshipState = Field(default_factory=RelationshipState)
 
 
+class AsyncResultRequest(BaseModel):
+    """A lookup result that has landed and needs reporting.
+
+    Attributes:
+        user_id: Whose tape the report is written to.
+        session_id: Conversation the lookup belongs to.
+        turn_index: Index of the turn that asked for the lookup.
+        lookup_ms: How long the lookup ran.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    user_id: uuid.UUID
+    session_id: uuid.UUID
+    turn_index: int
+    lookup_ms: float
+
+
 class Decision(BaseModel):
-    """The layer's verdict for one turn, and the first half of its trace row."""
+    """The layer's verdict for one decision point, and the first half of its trace row.
+
+    ``chosen_arm`` is ``None`` on an ``async_result`` decision: a lookup result
+    is reported directly and no move is drawn for it.
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -94,13 +120,14 @@ class Decision(BaseModel):
     user_id: uuid.UUID
     session_id: uuid.UUID
     turn_index: int
+    decision_kind: DecisionKind = DecisionKind.UTTERANCE
     transcript: str
     raw_features: dict[str, FeatureValue]
     calibrated_features: dict[str, FeatureValue]
     calibration_versions: dict[str, str]
     gated_arms: list[str]
     draws: dict[str, float]
-    chosen_arm: str
+    chosen_arm: str | None
     corpus_hash: str
     system_prompt: str
     stage_latency_ms: dict[str, float]
@@ -121,6 +148,7 @@ class Decision(BaseModel):
             user_id=self.user_id,
             session_id=self.session_id,
             turn_index=self.turn_index,
+            decision_kind=self.decision_kind,
             transcript=self.transcript,
             raw_features=self.raw_features,
             calibrated_features=self.calibrated_features,
@@ -270,6 +298,165 @@ def compile_system_prompt(
     except (KeyError, IndexError) as exc:
         logger.exception("system prompt template does not match the supplied fields")
         raise PromptCompileError(f"system prompt render failed: {exc}") from exc
+
+
+def tools_block() -> str:
+    """Render the standing guidance for a turn in which tools are on offer.
+
+    Returns:
+        The tool-use section for the system prompt.
+
+    Raises:
+        kairos.decision.readers_errors.PromptNotFoundError: If the prompt file
+            is missing.
+    """
+    return load_prompt(_TOOLS_PROMPT_NAME).strip()
+
+
+def pending_result_block() -> str:
+    """Render the instruction for a turn that carries an unreported lookup result.
+
+    Returns:
+        The section telling the model to give the waiting result in this reply.
+
+    Raises:
+        kairos.decision.readers_errors.PromptNotFoundError: If the prompt file
+            is missing.
+    """
+    return load_prompt(_PENDING_RESULT_PROMPT_NAME).strip()
+
+
+def prefetched_block(found: Mapping[str, str]) -> str:
+    """Render what was looked up alongside the readers for this turn.
+
+    Args:
+        found: Source name -> the text it returned.
+
+    Returns:
+        The section for the system prompt, or an empty string when nothing was
+        looked up.
+
+    Raises:
+        PromptCompileError: If the template's placeholders do not match.
+        kairos.decision.readers_errors.PromptNotFoundError: If the prompt file
+            is missing.
+    """
+    if not found:
+        return ""
+    items = "\n".join(f"- {source}: {text.strip()}" for source, text in found.items())
+    try:
+        return load_prompt(_PREFETCHED_PROMPT_NAME).format(items=items).strip()
+    except (KeyError, IndexError) as exc:
+        logger.exception("prefetched-context template does not match the supplied fields")
+        raise PromptCompileError(f"prefetched-context render failed: {exc}") from exc
+
+
+def append_blocks(system_prompt: str, *blocks: str) -> str:
+    """Add sections to an already compiled system prompt.
+
+    Lookup sections are only known after the move is compiled (they run
+    alongside the readers), so they are appended instead of templated in.
+
+    Args:
+        system_prompt: The compiled prompt.
+        *blocks: Sections to append; empty ones are dropped.
+
+    Returns:
+        The prompt with the non-empty sections appended, or unchanged when
+        there are none.
+
+    Raises:
+        TypeError: If a block is not a string.
+    """
+    extra = "\n\n".join(block.strip() for block in blocks if block and block.strip())
+    return system_prompt if not extra else f"{system_prompt.rstrip()}\n\n{extra}\n"
+
+
+def compile_report_prompt(loaded: SenseiCorpus) -> str:
+    """Compile the instruction for reporting a lookup result.
+
+    The constitution still applies; the reporting playbook stands where a
+    drawn move would, and no memory is retrieved for a report.
+
+    Args:
+        loaded: The sensei corpus supplying the constitution.
+
+    Returns:
+        The fully rendered system prompt.
+
+    Raises:
+        PromptCompileError: If the template's placeholders do not match.
+        kairos.decision.readers_errors.PromptNotFoundError: If a prompt file
+            is missing.
+    """
+    try:
+        return load_prompt(_SYSTEM_PROMPT_NAME).format(
+            constitution=loaded.constitution.strip(),
+            playbook=load_prompt(_ASYNC_RESULT_PROMPT_NAME).strip(),
+            memory_block="",
+            narrative_block="",
+        )
+    except (KeyError, IndexError) as exc:
+        logger.exception("system prompt template does not match the supplied fields")
+        raise PromptCompileError(f"report prompt render failed: {exc}") from exc
+
+
+async def decide_async_result(
+    request: AsyncResultRequest, *, loaded_corpus: SenseiCorpus | None = None
+) -> Decision:
+    """Decide how a landed lookup result is voiced: plainly, with no move drawn.
+
+    The third decision point (plan 003, section 3.2). Nothing is measured and
+    nothing is gated, so the readers and the bandit are not consulted. The
+    caller writes the trace row, as it does for a speculative turn.
+
+    Args:
+        request: The lookup that landed.
+        loaded_corpus: Sensei corpus override; defaults to the process-wide
+            cached corpus.
+
+    Returns:
+        An ``async_result`` :class:`Decision` carrying the reporting prompt.
+
+    Raises:
+        PromptCompileError: If the reporting prompt cannot be rendered.
+        kairos.decision.readers_errors.PromptNotFoundError: If a prompt file
+            is missing.
+        kairos.sensei.SenseiError: If the corpus cannot be loaded.
+    """
+    latencies: dict[str, float] = {"lookup": request.lookup_ms}
+    started = time.perf_counter()
+    sensei = loaded_corpus if loaded_corpus is not None else await corpus()
+    with _stage(latencies, "compile"):
+        system_prompt = compile_report_prompt(sensei)
+    latencies["total"] = (time.perf_counter() - started) * 1000.0
+
+    decision = Decision(
+        trace_id=uuid.uuid4(),
+        user_id=request.user_id,
+        session_id=request.session_id,
+        turn_index=request.turn_index,
+        decision_kind=DecisionKind.ASYNC_RESULT,
+        transcript="",
+        raw_features={},
+        calibrated_features={},
+        calibration_versions={},
+        gated_arms=[],
+        draws={},
+        chosen_arm=None,
+        corpus_hash=sensei.content_hash,
+        system_prompt=system_prompt,
+        stage_latency_ms=latencies,
+    )
+    logger.info(
+        "decision user=%s session=%s turn=%d kind=%s lookup_ms=%.0f",
+        request.user_id,
+        request.session_id,
+        request.turn_index,
+        decision.decision_kind,
+        request.lookup_ms,
+    )
+    return decision
 
 
 def _gate_context(

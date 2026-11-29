@@ -61,6 +61,17 @@ class TurnRecorder:
         """
         self._trace_id = trace_id
 
+    def release(self) -> None:
+        """Stop writing against any trace until the next one is bound.
+
+        Used when Kairos is about to speak and the row for that speech could
+        not be written: its signals must not land on an earlier turn's row.
+
+        Raises:
+            AttributeError: Never; the binding always exists.
+        """
+        self._trace_id = None
+
     async def _write(self, detector: str, payload: dict) -> None:
         """Write one signal, tolerating storage failure.
 

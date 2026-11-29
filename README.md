@@ -258,6 +258,53 @@ the empty `label` column with one of `recall_gap`, `deepening`, `verification`,
 `context_reestablishment`, `operational_lookup` (plan 003 §7.1). Thresholds and
 the question filter's length bounds are `REASK_*` in `.env.example`.
 
+### Tools on the speech path (plan 003, G1)
+
+Kairos can look things up while it talks. Every tool is read-only. A lookup reaches a
+reply in one of three ways, by how long it takes:
+
+| Path | When | What you hear |
+| --- | --- | --- |
+| Up front | The words alone say what to read | The answer, with no tool call: the read ran alongside the readers |
+| Quick (about 1 s) | The model calls a quick tool | "One sec.", then the answer |
+| Slow (seconds to minutes) | The model calls a slow tool | "Looking into it…", the conversation carries on, and the result is reported when it lands |
+
+A slow result gets a decision of its own: a trace row with `decision_kind = async_result`,
+a neutral reporting instruction, and no move drawn. If you are speaking when it lands, the
+reply to what you said carries it instead.
+
+No real source exists yet (that is G2, the context broker). `TOOLS_DEV=true` offers two
+fake tools that return fixed sentences, so each path can be tried by voice. The new
+`traces.decision_kind` column needs the migration first:
+
+```bash
+cd api && uv run alembic upgrade head
+```
+
+```bash
+TOOLS_DEV=true make api
+```
+
+```bash
+grep '\[lookup\]' api/logs/kairos.log
+```
+
+With the web client running (`make web`), say each of these and listen:
+
+1. "What's the test status?" The answer names the blue build with no "One sec." first.
+   The log shows `read up front: ['quick_test_lookup']`.
+2. "Run the quick test lookup." You hear "One sec.", then the blue build.
+3. "Run the slow test lookup." You hear "Looking into it…". Twenty seconds later, without
+   being asked, Kairos says the red build failed on step three. The log shows
+   `reporting slow_test_lookup:… as its own decision`, then `the turn's instruction is back
+   in force`.
+4. "Run the slow test lookup", then hold the mic open across the twenty seconds and say
+   something. Kairos answers you and gives the red build in the same reply. The log shows
+   `result(s) landed while the person was speaking`.
+
+`make show-tape` marks the reports from step 3 with `[async_result]`. Acknowledgment
+wording, timeouts and the up-front budget are `TOOL_*` in `.env.example`.
+
 ### The Mirror (N13)
 
 The editable "what Kairos has learned about you" page, at

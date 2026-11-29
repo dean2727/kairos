@@ -60,6 +60,17 @@ class AgentSettings(BaseSettings):
         greeting: Line spoken on join. Empty by default: an opening line is a
             performance, and the agent has nothing to say before it is spoken
             to.
+        tools_dev: Offer the model two fake lookup tools (plan 003, G1) so the
+            lookup path can be exercised by voice. Off by default; with no
+            tools the pipeline is untouched.
+        tools_dev_slow_delay_s: How long the fake slow tool takes.
+        tool_ack_quick: Spoken when a quick lookup starts. Empty says nothing.
+        tool_ack_slow: Spoken when a slow lookup starts. Empty says nothing.
+        tool_quick_timeout_s: Longest a quick lookup may take before the reply
+            is told it failed.
+        tool_slow_timeout_s: Longest a slow lookup may run.
+        tool_prefetch_timeout_ms: Budget for a lookup that starts alongside
+            the readers; one that overruns is left out of the turn.
     """
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
@@ -90,6 +101,18 @@ class AgentSettings(BaseSettings):
     silent_turn_timeout_ms: int = Field(4000, validation_alias="SILENT_TURN_TIMEOUT_MS")
     idle_timeout_s: int = Field(300, validation_alias="SESSION_IDLE_TIMEOUT_S")
     greeting: str = Field("", validation_alias="GREETING")
+    tools_dev: bool = Field(False, validation_alias="TOOLS_DEV")
+    tools_dev_slow_delay_s: float = Field(20.0, validation_alias="TOOLS_DEV_SLOW_DELAY_S")
+    tool_ack_quick: str = Field("One sec.", validation_alias="TOOL_ACK_QUICK")
+    tool_ack_slow: str = Field(
+        "Looking into it. I'll tell you when it's back.", validation_alias="TOOL_ACK_SLOW"
+    )
+    # Quick sources measured 0.1 to 1.0 s (plan 003 S2, S3); 5 s is a failure, not a wait.
+    tool_quick_timeout_s: float = Field(5.0, validation_alias="TOOL_QUICK_TIMEOUT_S")
+    # Matches the session idle timeout: nothing should outlive a silent session.
+    tool_slow_timeout_s: float = Field(300.0, validation_alias="TOOL_SLOW_TIMEOUT_S")
+    # The readers take about 1 s at the median (S8); a lookup must not become the wait.
+    tool_prefetch_timeout_ms: int = Field(1000, validation_alias="TOOL_PREFETCH_TIMEOUT_MS")
 
 
 @lru_cache

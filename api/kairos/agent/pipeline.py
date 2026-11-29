@@ -17,6 +17,7 @@ from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair,
     LLMUserAggregatorParams,
 )
+from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
 from pipecat.services.openrouter.llm import OpenRouterLLMService
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
@@ -27,6 +28,8 @@ from pipecat.workers.runner import WorkerRunner
 from pydantic import ValidationError
 
 from kairos.agent.decision_processor import DecisionProcessor, ResponseRecorder
+from kairos.agent.dev_tools import dev_tools
+from kairos.agent.lookups import LookupCoordinator, LookupWatcher
 from kairos.agent.messages import PushToTalkMessage, PushToTalkState
 from kairos.agent.notify import DailyStateNotifier
 from kairos.agent.prosody import SessionTimingTracker
@@ -34,6 +37,7 @@ from kairos.agent.session import AgentSession
 from kairos.agent.settings import AgentSettings, agent_settings
 from kairos.agent.signals import TurnRecorder
 from kairos.agent.stt import build_stt_service
+from kairos.agent.tools import VoiceTool
 from kairos.agent.turn_gate import TurnGate
 from kairos.config import OpenRouterSettings, VoiceSettings, openrouter_settings, voice_settings
 from kairos.decision.readers_llm import ReaderLLMClient
@@ -92,6 +96,24 @@ def _build_tts(*, settings: AgentSettings, keys: VoiceSettings) -> ElevenLabsTTS
         sample_rate=settings.audio_out_sample_rate,
         settings=ElevenLabsTTSService.Settings(model=settings.elevenlabs_model),
     )
+
+
+def _session_tools(settings: AgentSettings) -> list[VoiceTool]:
+    """Collect the read-only tools this session offers the model.
+
+    Only the fake dev tools exist so far; real sources arrive with the context
+    broker (plan 003, G2) and are added here.
+
+    Args:
+        settings: Agent settings saying which tool sets are switched on.
+
+    Returns:
+        The session's tools; empty when none are switched on.
+
+    Raises:
+        ValueError: If a tool is configured with an invalid value.
+    """
+    return dev_tools(settings) if settings.tools_dev else []
 
 
 def _user_aggregator_params(settings: AgentSettings) -> LLMUserAggregatorParams:
@@ -175,11 +197,28 @@ async def run_session(
 
     timing = SessionTimingTracker()
     recorder = TurnRecorder(user_id=session.user_id, repo=repo)
+    tools = _session_tools(agent)
+    # No tools means no coordinator and no watcher: the pipeline is as it was.
+    lookups = (
+        LookupCoordinator(
+            tools=tools,
+            user_id=session.user_id,
+            session_id=session.session_id,
+            repo=repo,
+            recorder=recorder,
+            timing=timing,
+            settings=agent,
+            corpus=corpus,
+        )
+        if tools
+        else None
+    )
     gate = TurnGate(
         timing=timing,
         events=recorder,
         notifier=DailyStateNotifier(transport),
         settings=agent,
+        reply_pending=None if lookups is None else lookups.answer_pending,
     )
     decision = DecisionProcessor(
         user_id=session.user_id,
@@ -191,9 +230,18 @@ async def run_session(
         corpus=corpus,
         reader_client=reader_client,
         model_slug=model_slug,
+        lookups=lookups,
     )
+    llm = _build_llm(llm_settings)
+    after_llm: list[FrameProcessor] = [ResponseRecorder(recorder=recorder)]
+    if lookups is None:
+        context = LLMContext()
+    else:
+        lookups.register(llm)
+        context = LLMContext(tools=lookups.tools_schema())
+        after_llm.append(LookupWatcher(lookups=lookups))
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
-        LLMContext(), user_params=_user_aggregator_params(agent)
+        context, user_params=_user_aggregator_params(agent)
     )
 
     pipeline = Pipeline(
@@ -203,8 +251,8 @@ async def run_session(
             build_stt_service(settings=agent, voice=keys),
             decision,
             user_aggregator,
-            _build_llm(llm_settings),
-            ResponseRecorder(recorder=recorder),
+            llm,
+            *after_llm,
             _build_tts(settings=agent, keys=keys),
             transport.output(),
             assistant_aggregator,
