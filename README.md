@@ -51,9 +51,15 @@ with the *Google Identity Services* consent screen configured. Add every fronten
 ID token directly rather than being redirected:
 
 ```
+http://localhost
 http://localhost:3000
 https://web-production-bec67d.up.railway.app
 ```
+
+Google asks for both `http://localhost` and `http://localhost:<port>` for local use. Open
+the app at exactly `http://localhost:3000`: `127.0.0.1` or the machine's network address is
+a different origin, and sign-in fails there with `Error 400: origin_mismatch`. A change to
+the list can take a few minutes to apply.
 
 Then put the client id in `.env` twice — the API verifies tokens against it, and the browser
 needs it to render the button:
