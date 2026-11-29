@@ -701,7 +701,7 @@ S6 is the cheapest high-value one: it runs offline, today, on data that already 
 | S5 | Open | Not needed until Phase D |
 | S6 | **Done** | Weak signal in typed prompts. Section 7 stays last, and starts with the cheap version below |
 | S7 | Open | Not needed until Phase C |
-| S8 | **Done** | Decision 2 is now Dean's to make |
+| S8 | **Done** | Nothing. Decision 2 was made on 2026-11-29 |
 
 **S2 results** (run by Codex through the Orca CLI, read-only):
 
@@ -763,8 +763,8 @@ S6 is the cheapest high-value one: it runs offline, today, on data that already 
   speaking. A short question hides the least.
 - **Consequence.** Start the lookup at the same moment as the readers, so the second
   overlaps work the turn needs anyway. An Orca read takes 0.1 to 0.26 s, so the
-  readers remain the wait on a status question. Whether a status question may answer
-  before they finish is decision 2.
+  readers remain the wait on a status question. A status question does not answer
+  before they finish: decision 2 was made on 2026-11-29 (section 12).
 
 **S3 results** (20 questions through both paths; relevance not yet scored by Dean):
 
@@ -812,8 +812,8 @@ S6 is the cheapest high-value one: it runs offline, today, on data that already 
   first version should be the cheap one: notice when he says "again" or "remind me",
   and treat that as `prior_exposure` without any pair-matching pipeline.
 
-**What to do next, in order:** Dean scores S3; decide decision 2.
-Phase A can start: its two gating spikes (S1, S2) are done.
+**What to do next:** Dean scores S3. Phase A started on 2026-11-29 with G1: its two
+gating spikes (S1, S2) are done and decision 2 is made.
 
 ---
 
@@ -918,13 +918,17 @@ Decided on 2026-11-24:
 - **The wait is the place for the behavioral choice.** While a slow lookup runs,
   Kairos may test recall on something he has asked before (sections 3.2 and 7.4).
 
+Decided on 2026-11-29:
+
+- **Every turn goes through the decision layer, lookups included.** There is no fast
+  path. A lookup that can be chosen without the model starts at the same moment as the
+  readers, so it overlaps the second the turn already spends on them (decision 2,
+  after spike S8).
+
 Still open:
 
 1. **Topology.** Cloud agent with a Mac broker (recommended), or agent on the Mac mini.
-2. **Scope of the decision layer.** Every turn goes through it, lookups included
-   (recommended, because it is what reads time pressure and intention), or plain
-   lookups take a fast path. Rushed lookups are the main use, so spike S8 should be
-   measured before this is settled.
+2. **Scope of the decision layer.** Decided on 2026-11-29, above.
 3. **Navigation.** Scroll and raise only (recommended), or click-to-navigate for named
    apps.
 4. **What may leave the Mac.** Which apps, paths, and projects are observable, and
