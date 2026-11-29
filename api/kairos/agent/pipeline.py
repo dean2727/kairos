@@ -220,6 +220,7 @@ async def run_session(
         settings=agent,
         reply_pending=None if lookups is None else lookups.answer_pending,
     )
+    llm = _build_llm(llm_settings)
     decision = DecisionProcessor(
         user_id=session.user_id,
         session_id=session.session_id,
@@ -231,8 +232,8 @@ async def run_session(
         reader_client=reader_client,
         model_slug=model_slug,
         lookups=lookups,
+        llm=llm,
     )
-    llm = _build_llm(llm_settings)
     after_llm: list[FrameProcessor] = [ResponseRecorder(recorder=recorder)]
     if lookups is None:
         context = LLMContext()

@@ -843,8 +843,10 @@ Code: `api/kairos/agent/tools.py`, `lookups.py`, `dev_tools.py`, and
   by a margin, not by construction.** The instruction is an ordinary frame and the
   turn-end is a system frame that overtakes it. It arrives first today because the
   trace write (6 to 23 ms in the S1 logs) happens between the two. With an instant
-  write the reply runs on the previous turn's playbook. This predates G1 and is not
-  fixed here.
+  write the reply runs on the previous turn's playbook. This predates G1. **Fixed on
+  2026-11-29:** the decision processor now queues the instruction on the model service
+  itself, so it is ahead of the turn's inference by construction. Checked offline with
+  instant trace writes; not yet confirmed in a live session.
 
 ---
 

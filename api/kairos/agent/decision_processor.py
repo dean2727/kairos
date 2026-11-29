@@ -91,6 +91,7 @@ class DecisionProcessor(FrameProcessor):
         model_slug: str | None = None,
         memory: MemoryStore | None = None,
         lookups: LookupCoordinator | None = None,
+        llm: FrameProcessor | None = None,
         **kwargs,
     ) -> None:
         """Wire the decision layer into a session's pipeline.
@@ -111,6 +112,9 @@ class DecisionProcessor(FrameProcessor):
                 to this user's digests, loaded lazily on the first decision.
             lookups: The session's lookup coordinator, when tools are on
                 offer. Omitted, turns are decided exactly as before.
+            llm: The model service. Given, each turn's instruction is queued
+                on it directly, which fixes its order against the turn's
+                inference. Omitted, the instruction travels down the pipeline.
             **kwargs: Forwarded to :class:`FrameProcessor`.
 
         Raises:
@@ -128,6 +132,7 @@ class DecisionProcessor(FrameProcessor):
         self._model_slug = model_slug
         self._memory = memory if memory is not None else MemoryStore(repo, user_id)
         self._lookups = lookups
+        self._llm = llm
         self._turn_index = 0
         self._rephrase_count = 0
         self._previous_transcript = ""
@@ -568,12 +573,7 @@ class DecisionProcessor(FrameProcessor):
             self._lookups.note_turn(self._turn_index, instruction)
 
         if decision is not None and instruction is not None:
-            # The delta only replaces the system instruction, so the playbook
-            # for this turn lands without touching the conversation history.
-            await self.push_frame(
-                LLMUpdateSettingsFrame(delta=LLMSettings(system_instruction=instruction)),
-                FrameDirection.DOWNSTREAM,
-            )
+            await self._install(instruction)
             await self._record(decision, transcript, is_rephrase)
             if decision.chosen_arm in _CHALLENGE_ARMS:
                 # Subsequent turns may not repeat this challenge as pressure.
@@ -585,6 +585,26 @@ class DecisionProcessor(FrameProcessor):
         # Even a failed decision proceeds to the LLM on the previous prompt,
         # so an answer is coming either way.
         await self.push_frame(TurnSettledFrame(has_content=True), FrameDirection.UPSTREAM)
+
+    async def _install(self, instruction: str) -> None:
+        """Put this turn's instruction in force before the turn's inference can run.
+
+        The delta only replaces the system instruction, so the playbook lands
+        without touching the conversation history.
+
+        Args:
+            instruction: The system instruction for this turn.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        frame = LLMUpdateSettingsFrame(delta=LLMSettings(system_instruction=instruction))
+        if self._llm is None:
+            await self.push_frame(frame, FrameDirection.DOWNSTREAM)
+            return
+        # Sent down the pipeline, it can be overtaken by the turn-end (a system frame)
+        # and the inference that triggers. On the model's own queue it is always first.
+        await self._llm.queue_frame(frame)
 
     def _turn_instruction(self, decision: Decision) -> str:
         """Finish the turn's instruction with any lookup result still unspoken.
