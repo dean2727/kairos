@@ -329,7 +329,12 @@ everything they return is stripped of anything shaped like a key or token first.
 | --- | --- | --- |
 | `agent_status` | Orca terminals | "What is that agent doing?", "Is it done?" |
 | `recent_work` | git and the agents' session transcripts (Claude Code, Codex) | "What did I do yesterday?", "Did that get pushed?", "Catch me up" |
-| `search_memory` | Claude Mem's summaries, ranked by Kairos | "What did we decide about X?", "Where did we land on Y?" |
+| `search_memory` | The agents' own chats (original text), then Claude Mem's summaries, both ranked by Kairos | "How are we doing with X?", "What did we decide about X?", "Where did we land on Y?" |
+
+Chats are read from every Claude profile on the Mac: `~/.claude/projects` and any
+`~/.claude-<name>/projects`, such as a second account's profile. Set
+`CONTEXT_CLAUDE_TRANSCRIPTS_DIRS` to add other folders. A chat search reads only the
+end of the newest 20 files from the last 14 days, so it stays well under a second.
 
 Read-only is enforced in one place, [runner.py](api/kairos/context/runner.py): only
 `orca terminal list`, `orca terminal read`, `orca worktree list`, `git log` and
@@ -355,6 +360,8 @@ Things to say, with the web client running (`make web`):
    sessions ended.
 3. "Where did we land on the wake word in Kairos?" You hear a decision from Claude Mem,
    described as a summary, with its age.
+4. "In zero to twenty, how are we doing with the Notion hub?" You hear what the coding
+   agent last reported about it in its chat, with how long ago.
 
 ### Knowing which project you mean (plan 003, G3)
 

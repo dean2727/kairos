@@ -16,66 +16,12 @@ from datetime import UTC, datetime
 
 from kairos.context.errors import SourceUnavailableError
 from kairos.context.settings import ContextSettings
-from kairos.context.text import words
+from kairos.context.text import search_terms
 
 logger = logging.getLogger(__name__)
 
 _MS_PER_S = 1000.0
 _SECONDS_PER_DAY = 86400.0
-_MIN_TERM_CHARS = 3
-_MAX_TERMS = 12
-# Words too common in spoken questions to help a full-text match.
-_STOPWORDS = frozenset(
-    (
-        "the",
-        "and",
-        "for",
-        "that",
-        "this",
-        "with",
-        "what",
-        "when",
-        "where",
-        "which",
-        "who",
-        "why",
-        "how",
-        "did",
-        "does",
-        "was",
-        "were",
-        "are",
-        "about",
-        "again",
-        "have",
-        "has",
-        "had",
-        "you",
-        "your",
-        "our",
-        "remind",
-        "tell",
-        "know",
-        "think",
-        "decide",
-        "decided",
-        "thing",
-        "land",
-        "going",
-        "from",
-        "into",
-        "get",
-        "got",
-        "just",
-        "like",
-        "can",
-        "could",
-        "would",
-        "should",
-        "will",
-        "its",
-    )
-)
 # A decision is what "what did we decide" wants; a summary is the next best record.
 _KIND_WEIGHT = {"decision": 1.0, "summary": 0.9}
 _OTHER_KIND_WEIGHT = 0.7
@@ -128,13 +74,7 @@ def match_query(question: str) -> str | None:
     Raises:
         TypeError: If ``question`` is not a string.
     """
-    terms = list(
-        dict.fromkeys(
-            word
-            for word in words(question)
-            if len(word) >= _MIN_TERM_CHARS and word not in _STOPWORDS and "'" not in word
-        )
-    )[:_MAX_TERMS]
+    terms = search_terms(question)
     return " OR ".join(f'"{term}"' for term in terms) if terms else None
 
 

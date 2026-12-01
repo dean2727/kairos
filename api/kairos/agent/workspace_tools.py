@@ -11,6 +11,7 @@ schema would demand, and a required argument makes the model ask for it.
 import asyncio
 import logging
 import re
+from collections import Counter
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,9 +22,11 @@ from kairos.context.errors import ContextError
 from kairos.context.redact import redact
 from kairos.context.registry import Project
 from kairos.context.session import ContextSession, Scope
+from kairos.context.sources.claude_mem import MemoryHit
 from kairos.context.sources.git import RepoState
 from kairos.context.sources.orca import AgentState, Screen
-from kairos.context.sources.transcripts import SessionDigest
+from kairos.context.sources.transcripts import ChatPassage, SessionDigest
+from kairos.context.text import search_terms, words
 from kairos.context.timewindow import TimeWindow, parse_window
 
 logger = logging.getLogger(__name__)
@@ -57,6 +60,8 @@ _WORK_QUESTION = re.compile(
 _MEMORY_QUESTION = re.compile(
     r"\bwhat did (?:we|i) decide\b|\bwhere did (?:we|i) land\b|\bwhy did (?:we|i)\b"
     r"|\bremind me\b|\bwhat was (?:the|that)\b|\bwhat did \w+ (?:want|say|ask)\b"
+    r"|\bhow (?:are|is) (?:we|it|that|things) (?:doing|going|coming)\b"
+    r"|\bwhere (?:are|is) (?:we|it|that) (?:on|with|at)\b|\b(?:status|progress) (?:of|on)\b"
 )
 _STATE_WORDS = {
     AgentState.WORKING: "is working right now",
@@ -328,10 +333,12 @@ class RecentWorkTool(ContextTool):
         Raises:
             TypeError: If a digest holds non-string text.
         """
+        # The last reply is where an agent reports how far it got, so more of it is kept.
+        reply_chars = self._context.settings.transcript_reply_chars
         return [
             f"- {self._context.label(s.cwd)} {s.agent} session, {ago(s.last_activity, now)}. "
             f"Last asked: {_clip(s.last_user, _SNIPPET_CHARS) or '(nothing typed)'} "
-            f"Agent's last reply: {_clip(s.last_assistant, _SNIPPET_CHARS) or '(none yet)'}"
+            f"Agent's last reply: {_clip(s.last_assistant, reply_chars) or '(none yet)'}"
             for s in sessions
         ]
 
@@ -464,14 +471,14 @@ class RecentWorkTool(ContextTool):
 
 
 class MemorySearchTool(ContextTool):
-    """What was decided or learned earlier, from Claude Mem's summaries."""
+    """What was decided, learned or done about a topic: the agents' chats, then Claude Mem."""
 
     name = "search_memory"
     description = (
-        "Search the long-term record of past work sessions for what was decided, learned, or "
-        "done about a topic. Call this for 'what did we decide about', 'where did we land on', "
-        "'why did we', 'remind me', or a half-remembered name. The records are summaries "
-        "written by a model, not the original text."
+        "Search past work for what was decided, learned, or done about a topic, and how far "
+        "it has got. Reads the coding agents' own chats (the original text) and the long-term "
+        "summaries of past sessions. Call this for 'how are we doing with', 'where are we on', "
+        "'what did we decide about', 'why did we', 'remind me', or a half-remembered name."
     )
     properties = {
         "query": {
@@ -519,7 +526,7 @@ class MemorySearchTool(ContextTool):
         return await self._lookup(scope, transcript, None, transcript)
 
     async def _lookup(self, scope: Scope, question: str, when: str | None, said: str) -> str:
-        """Search memory within the scope and the time span.
+        """Search the agents' chats and Claude Mem within the scope and the time span.
 
         Args:
             scope: The projects to cover and how they were chosen.
@@ -528,13 +535,105 @@ class MemorySearchTool(ContextTool):
             said: The words the lookup is answering.
 
         Returns:
-            The best few records, each with its kind, project, and age.
+            The best few chat passages, then the best few memory records,
+            each with its project and age.
 
         Raises:
             asyncio.CancelledError: If the lookup is interrupted.
         """
         window = self._window(when, said, None)
+        (terms, passages), memory = await asyncio.gather(
+            self._chats(scope, question, window), self._memory(scope, question, window)
+        )
+        now = datetime.now(UTC)
+        passage_chars = self._context.settings.transcript_passage_chars
+        lines = [f"Covering {scope.names}. {scope.said}"]
+        if passages:
+            lines.append("From the coding agents' own chats, the original text:")
+            lines.extend(
+                f"- {self._context.label(passage.cwd)} {passage.agent} chat, "
+                f"{ago(passage.when, now)}, "
+                f"{'Dean wrote' if passage.role == 'user' else 'the agent wrote'}: "
+                f"{_excerpt(passage.text, terms, passage_chars)}"
+                for passage in passages
+            )
+        if isinstance(memory, str):
+            lines.append(memory)
+        elif memory:
+            lines.append("From Claude Mem, summaries a model wrote about past sessions:")
+            lines.extend(
+                f"- {hit.kind} in {hit.label or 'an unlabeled project'}, "
+                f"{ago(hit.when, now)}: {_clip(hit.title, _LINE_CHARS)}. "
+                f"{_clip(hit.body, _SNIPPET_CHARS)}"
+                for hit in memory
+            )
+        if not passages and not memory:
+            lines.append(f"Neither the agents' chats nor Claude Mem matched {question!r}.")
+        return self._finish(lines)
+
+    async def _chats(
+        self, scope: Scope, question: str, window: TimeWindow | None
+    ) -> tuple[list[str], list[ChatPassage]]:
+        """Search the agents' own chats for the topic.
+
+        Args:
+            scope: The projects to cover.
+            question: The topic to search for.
+            window: The time span, or ``None`` for the default look-back.
+
+        Returns:
+            The terms searched for, and the best passages, no more than half
+            of them from any one chat.
+
+        Raises:
+            asyncio.CancelledError: If the lookup is interrupted.
+        """
+        settings = self._context.settings
         projects = scope.projects
+        # Once the project is chosen, its own name matches everything in its chats.
+        drop = frozenset(
+            word
+            for project in projects or []
+            for name in (project.name, *project.aliases)
+            for word in words(name)
+        )
+        terms = search_terms(question, drop)
+        roots = None if projects is None else [path for p in projects for path in p.paths]
+        until = window.until if window else datetime.now(UTC)
+        since = window.since if window else until - timedelta(days=settings.transcript_search_days)
+        try:
+            found = await self._context.transcripts.search(roots, terms, since=since, until=until)
+        except OSError:
+            logger.exception("agent chats could not be searched")
+            return terms, []
+        wanted = settings.transcript_search_results
+        per_chat = max(1, wanted // 2)
+        taken: Counter[str] = Counter()
+        chosen: list[ChatPassage] = []
+        for passage in found:
+            if len(chosen) == wanted:
+                break
+            if taken[passage.session] < per_chat:
+                taken[passage.session] += 1
+                chosen.append(passage)
+        return terms, chosen
+
+    async def _memory(
+        self, scope: Scope, question: str, window: TimeWindow | None
+    ) -> list[MemoryHit] | str:
+        """Search Claude Mem's summaries for the topic.
+
+        Args:
+            scope: The projects to cover.
+            question: The topic to search for.
+            window: The time span, or ``None`` for all time.
+
+        Returns:
+            The best few records, or a sentence saying the store could not be read.
+
+        Raises:
+            asyncio.CancelledError: If the lookup is interrupted.
+        """
         try:
             hits = await self._context.memory.search(
                 question,
@@ -543,28 +642,37 @@ class MemorySearchTool(ContextTool):
             )
         except ContextError as exc:
             logger.exception("search_memory could not read Claude Mem")
-            return f"The memory store could not be searched: {exc}."
+            return f"Claude Mem could not be searched: {exc}."
+        projects = scope.projects
         if projects is not None:
             hits = [hit for hit in hits if any(p.has_memory_label(hit.label) for p in projects)]
-        chosen = hits[: self._context.settings.memory_max_results]
-        if not chosen:
-            return (
-                f"From Claude Mem, covering {scope.names}: nothing matched {question!r}. "
-                f"{scope.said}"
-            )
-        now = datetime.now(UTC)
-        return self._finish(
-            [
-                f"From Claude Mem, covering {scope.names}. {scope.said} These are summaries a "
-                "model wrote about past sessions, not the original text.",
-                *(
-                    f"- {hit.kind} in {hit.label or 'an unlabeled project'}, "
-                    f"{ago(hit.when, now)}: {_clip(hit.title, _LINE_CHARS)}. "
-                    f"{_clip(hit.body, _SNIPPET_CHARS)}"
-                    for hit in chosen
-                ),
-            ]
-        )
+        return hits[: self._context.settings.memory_max_results]
+
+
+def _excerpt(text: str, terms: list[str], limit: int) -> str:
+    """Cut a passage down around the first place it uses a search term.
+
+    Args:
+        text: The message.
+        terms: Lowercase search terms.
+        limit: Most characters to keep.
+
+    Returns:
+        One line of at most ``limit`` characters, marked where it was cut.
+
+    Raises:
+        TypeError: If ``text`` is not a string.
+    """
+    flat = " ".join(text.split())
+    if len(flat) <= limit:
+        return flat
+    lowered = flat.lower()
+    hits = [index for index in (lowered.find(term) for term in terms) if index >= 0]
+    first = min(hits, default=0)
+    # Open from the top when the match is near it; else a little before it, on a word.
+    start = 0 if first < limit // 2 else flat.find(" ", first - limit // 4) + 1
+    piece = flat[start : start + limit]
+    return f"{'…' if start else ''}{piece}{'…' if start + limit < len(flat) else ''}"
 
 
 def context_tools(context: ContextSession) -> list[VoiceTool]:

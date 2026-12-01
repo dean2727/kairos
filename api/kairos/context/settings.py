@@ -25,7 +25,8 @@ class ContextSettings(BaseSettings):
         orca_bin: Orca CLI executable.
         git_bin: git executable.
         claude_mem_db: Claude Mem's SQLite store; opened read-only.
-        claude_transcripts_dir: Where Claude Code keeps session transcripts.
+        claude_transcripts_dirs: Where Claude Code keeps session transcripts:
+            folders or glob patterns, one per Claude profile.
         codex_sessions_dir: Where Codex keeps session transcripts.
         registry_path: The project registry file. It names real people, so it
             lives outside the repository.
@@ -39,6 +40,17 @@ class ContextSettings(BaseSettings):
         recent_commits_per_project: Commits listed per project.
         recent_sessions_per_project: Agent sessions listed per project.
         transcript_scan_limit: Most transcript files inspected per lookup.
+        transcript_reply_chars: Characters of a session's last reply kept
+            in a recent-work result.
+        transcript_search_days: How far back a chat search looks when the
+            question names no time.
+        transcript_search_files: Most transcript files a chat search reads.
+        transcript_search_bytes: Bytes read from the end of each file in a
+            chat search.
+        transcript_search_results: Passages a chat search returns.
+        transcript_passage_chars: Characters kept per passage.
+        transcript_recency_half_life_days: Age at which a passage's recency
+            bonus has halved.
         memory_max_results: Records returned by a memory search.
         memory_candidates: Full-text matches fetched per table before ranking.
         memory_relevance_floor: Share of the best match's relevance a record
@@ -68,8 +80,10 @@ class ContextSettings(BaseSettings):
     claude_mem_db: Path = Field(
         Path("~/.claude-mem/claude-mem.db"), validation_alias="CONTEXT_CLAUDE_MEM_DB"
     )
-    claude_transcripts_dir: Path = Field(
-        Path("~/.claude/projects"), validation_alias="CONTEXT_CLAUDE_TRANSCRIPTS_DIR"
+    # A second Claude profile keeps its chats in its own folder, e.g. ~/.claude-work/projects.
+    claude_transcripts_dirs: list[str] = Field(
+        ["~/.claude/projects", "~/.claude-*/projects"],
+        validation_alias="CONTEXT_CLAUDE_TRANSCRIPTS_DIRS",
     )
     codex_sessions_dir: Path = Field(
         Path("~/.codex/sessions"), validation_alias="CONTEXT_CODEX_SESSIONS_DIR"
@@ -79,13 +93,25 @@ class ContextSettings(BaseSettings):
     )
     # An Orca screen read measured 0.10 to 0.26 s (plan 003 S2); 4 s is a hung command.
     command_timeout_s: float = Field(4.0, validation_alias="CONTEXT_COMMAND_TIMEOUT_S")
-    result_max_chars: int = Field(2400, validation_alias="CONTEXT_RESULT_MAX_CHARS")
+    result_max_chars: int = Field(4000, validation_alias="CONTEXT_RESULT_MAX_CHARS")
     terminal_max_read: int = Field(6, validation_alias="CONTEXT_TERMINAL_MAX_READ")
     terminal_tail_lines: int = Field(8, validation_alias="CONTEXT_TERMINAL_TAIL_LINES")
     recent_window_hours: int = Field(24, validation_alias="CONTEXT_RECENT_WINDOW_HOURS")
     recent_commits_per_project: int = Field(6, validation_alias="CONTEXT_RECENT_COMMITS")
     recent_sessions_per_project: int = Field(3, validation_alias="CONTEXT_RECENT_SESSIONS")
     transcript_scan_limit: int = Field(40, validation_alias="CONTEXT_TRANSCRIPT_SCAN_LIMIT")
+    transcript_reply_chars: int = Field(600, validation_alias="CONTEXT_TRANSCRIPT_REPLY_CHARS")
+    transcript_search_days: int = Field(14, validation_alias="CONTEXT_TRANSCRIPT_SEARCH_DAYS")
+    transcript_search_files: int = Field(20, validation_alias="CONTEXT_TRANSCRIPT_SEARCH_FILES")
+    # The tail of a long session holds its latest work; 2 MiB reads in tens of milliseconds.
+    transcript_search_bytes: int = Field(
+        2 * 1024 * 1024, validation_alias="CONTEXT_TRANSCRIPT_SEARCH_BYTES"
+    )
+    transcript_search_results: int = Field(4, validation_alias="CONTEXT_TRANSCRIPT_SEARCH_RESULTS")
+    transcript_passage_chars: int = Field(600, validation_alias="CONTEXT_TRANSCRIPT_PASSAGE_CHARS")
+    transcript_recency_half_life_days: float = Field(
+        3.0, validation_alias="CONTEXT_TRANSCRIPT_RECENCY_HALF_LIFE_DAYS"
+    )
     memory_max_results: int = Field(4, validation_alias="CONTEXT_MEMORY_MAX_RESULTS")
     memory_candidates: int = Field(30, validation_alias="CONTEXT_MEMORY_CANDIDATES")
     # S3: nearest matches first, then prefer recent ones among those.
