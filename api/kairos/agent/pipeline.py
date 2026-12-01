@@ -33,7 +33,7 @@ from kairos.agent.lookups import LookupCoordinator, LookupWatcher
 from kairos.agent.messages import PushToTalkMessage, PushToTalkState
 from kairos.agent.notify import DailyStateNotifier
 from kairos.agent.prosody import SessionTimingTracker
-from kairos.agent.session import AgentSession
+from kairos.agent.session import AgentSession, PriorTurn
 from kairos.agent.settings import AgentSettings, agent_settings
 from kairos.agent.signals import TurnRecorder
 from kairos.agent.stt import build_stt_service
@@ -100,6 +100,27 @@ def _build_tts(*, settings: AgentSettings, keys: VoiceSettings) -> ElevenLabsTTS
         sample_rate=settings.audio_out_sample_rate,
         settings=ElevenLabsTTSService.Settings(model=settings.elevenlabs_model),
     )
+
+
+def _prior_messages(history: tuple[PriorTurn, ...]) -> list[dict[str, str]]:
+    """Turn a continued conversation's earlier turns into model context.
+
+    Args:
+        history: The earlier turns, oldest first.
+
+    Returns:
+        User and assistant messages in order. A turn nobody spoke on (a lookup
+        Kairos reported unprompted) contributes only its assistant message.
+
+    Raises:
+        AttributeError: If an item is not a :class:`PriorTurn`.
+    """
+    return [
+        {"role": role, "content": text}
+        for turn in history
+        for role, text in (("user", turn.said), ("assistant", turn.reply or ""))
+        if text.strip()
+    ]
 
 
 async def _session_context() -> ContextSession | None:
@@ -260,13 +281,15 @@ async def run_session(
         lookups=lookups,
         llm=llm,
         context=workspace,
+        first_turn_index=session.first_turn_index,
     )
     after_llm: list[FrameProcessor] = [ResponseRecorder(recorder=recorder)]
+    prior = _prior_messages(session.history)
     if lookups is None:
-        context = LLMContext()
+        context = LLMContext(messages=prior)
     else:
         lookups.register(llm)
-        context = LLMContext(tools=lookups.tools_schema())
+        context = LLMContext(messages=prior, tools=lookups.tools_schema())
         after_llm.append(LookupWatcher(lookups=lookups))
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
         context, user_params=_user_aggregator_params(agent)
@@ -294,7 +317,8 @@ async def run_session(
             enable_metrics=True,
             enable_usage_metrics=True,
         ),
-        idle_timeout_secs=agent.idle_timeout_s,
+        # Zero means the session never ends itself; pipecat reads None as "no idle check".
+        idle_timeout_secs=agent.idle_timeout_s or None,
         conversation_id=str(session.session_id),
     )
 

@@ -152,6 +152,26 @@ class Trace(BaseModel):
     created_at: datetime = Field(default_factory=_utcnow)
 
 
+class ConversationSummary(BaseModel):
+    """One conversation on the tape, as an entry in a list.
+
+    Attributes:
+        session_id: The conversation's id.
+        started_at: When its first row was written.
+        last_at: When its newest row was written.
+        turns: How many times the person spoke in it.
+        opening: The first thing the person said, as its title.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    session_id: uuid.UUID
+    started_at: datetime
+    last_at: datetime
+    turns: int
+    opening: str
+
+
 class Signal(BaseModel):
     """A behavioral event keyed to a trace (rephrase, barge-in, completion...)."""
 

@@ -26,6 +26,8 @@ from kairos.service.mirror_schemas import (
 )
 from kairos.service.schemas import (
     AuthUser,
+    ConversationDetail,
+    ConversationList,
     GoogleSignInRequest,
     HealthResponse,
     SessionRequest,
@@ -51,6 +53,9 @@ _MODELS: tuple[type[BaseModel], ...] = (
     AnnotateRequest,
     TapeResponse,
     MirrorRefreshState,
+    # Conversation history. Items and turns ride along in $defs.
+    ConversationList,
+    ConversationDetail,
     # Google SSO.
     GoogleSignInRequest,
     SignInResponse,

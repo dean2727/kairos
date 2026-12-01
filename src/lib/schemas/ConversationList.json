@@ -1,0 +1,61 @@
+{
+  "$defs": {
+    "ConversationItem": {
+      "description": "One past conversation, as an entry in the history list.\n\nAttributes:\n    session_id: The conversation's id.\n    started_at: When it began.\n    last_at: When it was last active.\n    turns: How many times the person spoke in it.\n    opening: The first thing the person said, shown as its title.\n    live: Whether it is running right now.",
+      "properties": {
+        "session_id": {
+          "format": "uuid",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "title": "Started At",
+          "type": "string"
+        },
+        "last_at": {
+          "format": "date-time",
+          "title": "Last At",
+          "type": "string"
+        },
+        "turns": {
+          "title": "Turns",
+          "type": "integer"
+        },
+        "opening": {
+          "title": "Opening",
+          "type": "string"
+        },
+        "live": {
+          "title": "Live",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session_id",
+        "started_at",
+        "last_at",
+        "turns",
+        "opening",
+        "live"
+      ],
+      "title": "ConversationItem",
+      "type": "object"
+    }
+  },
+  "description": "The caller's past conversations, most recently active first.\n\nAttributes:\n    conversations: The list entries.",
+  "properties": {
+    "conversations": {
+      "items": {
+        "$ref": "#/$defs/ConversationItem"
+      },
+      "title": "Conversations",
+      "type": "array"
+    }
+  },
+  "required": [
+    "conversations"
+  ],
+  "title": "ConversationList",
+  "type": "object"
+}

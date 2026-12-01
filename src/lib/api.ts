@@ -19,10 +19,14 @@ const sessionError = (
  * Ask for a room to talk in. Identity comes from the bearer token, so the
  * request itself carries nothing about who is calling.
  *
+ * @param resumeSessionId A past conversation to continue; omitted, a new one starts.
  * @throws SessionRequestError when the service is unreachable or refuses.
  */
-export async function createSession(token: string | null): Promise<SessionResponse> {
-  const body: SessionRequest = {};
+export async function createSession(
+  token: string | null,
+  resumeSessionId?: string,
+): Promise<SessionResponse> {
+  const body: SessionRequest = resumeSessionId ? { resume_session_id: resumeSessionId } : {};
   return apiRequest<SessionResponse>("/sessions", sessionError, {
     authenticated: true,
     token,

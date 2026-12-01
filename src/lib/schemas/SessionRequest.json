@@ -1,6 +1,20 @@
 {
-  "description": "Ask for a room to talk in.\n\nCarries no identity: the caller is whoever their bearer token says they\nare, so a session can never be opened against someone else's account.",
-  "properties": {},
+  "description": "Ask for a room to talk in.\n\nCarries no identity: the caller is whoever their bearer token says they\nare, so a session can never be opened against someone else's account.\n\nAttributes:\n    resume_session_id: A past conversation of the caller's to continue.\n        Omitted, a new conversation starts.",
+  "properties": {
+    "resume_session_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resume Session Id"
+    }
+  },
   "title": "SessionRequest",
   "type": "object"
 }

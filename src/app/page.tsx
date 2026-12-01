@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
+import { HistoryPanel } from "@/components/history-panel";
 import { Orb } from "@/components/orb";
 import { TalkButton } from "@/components/talk-button";
 import { useKairosSession } from "@/hooks/use-kairos-session";
@@ -15,6 +16,10 @@ export default function Home() {
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-10 bg-neutral-950 px-6 text-neutral-100">
+      <HistoryPanel
+        connected={connected || session.phase === "connecting"}
+        onContinue={(sessionId) => void session.connect(sessionId)}
+      />
       <header className="text-center">
         <h1 className="font-heading text-2xl tracking-tight">Kairos</h1>
         <p className="mt-1 text-sm text-neutral-400">
@@ -57,7 +62,7 @@ export default function Home() {
       ) : (
         <Button
           size="lg"
-          onClick={session.connect}
+          onClick={() => void session.connect()}
           disabled={session.phase === "connecting"}
         >
           {session.phase === "connecting" ? "Connecting…" : "Start talking"}

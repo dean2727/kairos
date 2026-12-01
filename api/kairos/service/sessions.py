@@ -12,9 +12,9 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 from kairos.agent.pipeline import run_session
-from kairos.agent.session import AgentSession
+from kairos.agent.session import AgentSession, PriorTurn
 from kairos.agent.settings import AgentSettings, agent_settings
-from kairos.repository import Repository
+from kairos.repository import Repository, RepositoryError
 from kairos.service.daily import DailyClient, DailyError
 from kairos.service.schemas import SessionResponse
 
@@ -29,6 +29,14 @@ class SessionError(Exception):
 
 class SessionStartError(SessionError):
     """Raised when a session cannot be created or its agent cannot start."""
+
+
+class ConversationNotFoundError(SessionError):
+    """Raised when the conversation to continue is not one of the caller's."""
+
+
+class ConversationLiveError(SessionError):
+    """Raised when the conversation to continue is already running."""
 
 
 class SessionManager:
@@ -80,6 +88,52 @@ class SessionManager:
         """
         return any(active == user_id for active in self._session_users.values())
 
+    def is_live(self, session_id: uuid.UUID) -> bool:
+        """Whether a conversation is running right now.
+
+        Args:
+            session_id: The conversation to check.
+
+        Returns:
+            True while its agent task is running.
+        """
+        return session_id in self._tasks
+
+    async def _resume(
+        self, user_id: uuid.UUID, session_id: uuid.UUID
+    ) -> tuple[tuple[PriorTurn, ...], int]:
+        """Load what a continued conversation needs from the tape.
+
+        Args:
+            user_id: The caller; only their own conversations can be continued.
+            session_id: The conversation to continue.
+
+        Returns:
+            Its most recent turns, oldest first, and the index its next turn
+            takes.
+
+        Raises:
+            ConversationLiveError: If it is already running.
+            ConversationNotFoundError: If the caller has no such conversation.
+            SessionStartError: If the tape cannot be read.
+        """
+        if self.is_live(session_id):
+            raise ConversationLiveError("that conversation is already running")
+        try:
+            newest_first = await self._repo.get_traces(
+                user_id, session_id=session_id, limit=self._settings.resume_max_turns
+            )
+        except RepositoryError as exc:
+            logger.exception("could not read conversation %s to continue it", session_id)
+            raise SessionStartError(f"could not read the conversation: {exc}") from exc
+        if not newest_first:
+            raise ConversationNotFoundError("no such conversation")
+        history = tuple(
+            PriorTurn(said=trace.transcript, reply=trace.response)
+            for trace in reversed(newest_first)
+        )
+        return history, max(trace.turn_index for trace in newest_first) + 1
+
     async def _run_in_process(self, session: AgentSession) -> None:
         """Run one conversation's pipeline in this process.
 
@@ -112,20 +166,33 @@ class SessionManager:
         else:
             logger.info("session %s ended", session_id)
 
-    async def start(self, user_id: uuid.UUID) -> SessionResponse:
-        """Create a conversation and start its agent.
+    async def start(
+        self, user_id: uuid.UUID, resume_session_id: uuid.UUID | None = None
+    ) -> SessionResponse:
+        """Create a conversation, or continue a past one, and start its agent.
+
+        A continued conversation keeps its id, so its new turns join the old
+        ones on the tape, and the model is given its recent turns back.
 
         Args:
             user_id: The signed-in user the conversation belongs to.
+            resume_session_id: A past conversation of theirs to continue.
 
         Returns:
             The joining details for the browser.
 
         Raises:
+            ConversationNotFoundError: If the conversation to continue is not
+                one of the caller's.
+            ConversationLiveError: If it is already running.
             SessionStartError: If the room, tokens, or agent task cannot be
                 set up.
         """
-        session_id = uuid.uuid4()
+        history: tuple[PriorTurn, ...] = ()
+        first_turn_index = 0
+        if resume_session_id is not None:
+            history, first_turn_index = await self._resume(user_id, resume_session_id)
+        session_id = resume_session_id or uuid.uuid4()
         try:
             room = await self._daily.create_room()
             agent_token = await self._daily.create_token(
@@ -139,13 +206,24 @@ class SessionManager:
             raise SessionStartError(f"room provisioning failed: {exc}") from exc
 
         session = AgentSession(
-            session_id=session_id, user_id=user_id, room_url=room.url, token=agent_token
+            session_id=session_id,
+            user_id=user_id,
+            room_url=room.url,
+            token=agent_token,
+            history=history,
+            first_turn_index=first_turn_index,
         )
         task = asyncio.create_task(self._runner(session), name=f"session-{session_id}")
         self._tasks[session_id] = task
         self._session_users[session_id] = user_id
         task.add_done_callback(lambda finished: self._watch(session_id, finished))
-        logger.info("session %s started for user %s in %s", session_id, user_id, room.name)
+        logger.info(
+            "session %s %s for user %s in %s",
+            session_id,
+            f"continued from turn {first_turn_index}" if history else "started",
+            user_id,
+            room.name,
+        )
 
         return SessionResponse(
             session_id=session_id,

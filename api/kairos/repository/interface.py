@@ -11,6 +11,7 @@ from typing import Protocol
 
 from kairos.models import (
     ArmPosterior,
+    ConversationSummary,
     DetectorReliability,
     DigestFact,
     MirrorAction,
@@ -350,6 +351,23 @@ class Repository(Protocol):
 
         Returns:
             The latest matching run, or ``None`` if there has never been one.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        ...
+
+    async def list_conversations(
+        self, user_id: uuid.UUID, limit: int = 100
+    ) -> list[ConversationSummary]:
+        """List a user's conversations, most recently active first.
+
+        Args:
+            user_id: The user's id.
+            limit: Maximum conversations returned.
+
+        Returns:
+            One summary per conversation that has at least one row.
 
         Raises:
             RepositoryError: On connection failure.

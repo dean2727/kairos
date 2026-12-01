@@ -1,0 +1,71 @@
+{
+  "$defs": {
+    "ConversationTurn": {
+      "description": "One exchange in a conversation.\n\nAttributes:\n    kind: ``utterance`` when the person spoke; ``async_result`` when\n        Kairos reported a lookup on its own.\n    said: What the person said; empty on an ``async_result`` turn.\n    reply: What Kairos said, if it answered.\n    at: When the turn happened.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "utterance",
+            "async_result"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "said": {
+          "title": "Said",
+          "type": "string"
+        },
+        "reply": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reply"
+        },
+        "at": {
+          "format": "date-time",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "said",
+        "reply",
+        "at"
+      ],
+      "title": "ConversationTurn",
+      "type": "object"
+    }
+  },
+  "description": "One conversation's dialogue, oldest turn first.\n\nAttributes:\n    session_id: The conversation's id.\n    live: Whether it is running right now.\n    turns: The dialogue.",
+  "properties": {
+    "session_id": {
+      "format": "uuid",
+      "title": "Session Id",
+      "type": "string"
+    },
+    "live": {
+      "title": "Live",
+      "type": "boolean"
+    },
+    "turns": {
+      "items": {
+        "$ref": "#/$defs/ConversationTurn"
+      },
+      "title": "Turns",
+      "type": "array"
+    }
+  },
+  "required": [
+    "session_id",
+    "live",
+    "turns"
+  ],
+  "title": "ConversationDetail",
+  "type": "object"
+}

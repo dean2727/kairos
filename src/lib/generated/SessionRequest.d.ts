@@ -5,10 +5,18 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type ResumeSessionId = string | null;
+
 /**
  * Ask for a room to talk in.
  *
  * Carries no identity: the caller is whoever their bearer token says they
  * are, so a session can never be opened against someone else's account.
+ *
+ * Attributes:
+ *     resume_session_id: A past conversation of the caller's to continue.
+ *         Omitted, a new conversation starts.
  */
-export interface SessionRequest {}
+export interface SessionRequest {
+  resume_session_id?: ResumeSessionId;
+}

@@ -445,6 +445,33 @@ make web
 On the phone, with Tailscale on, open the address in Safari, sign in, and use Share → Add
 to Home Screen (or a Shortcut with "Open URL") for one-tap access.
 
+### Conversation history, and continuing one
+
+A conversation now lasts until you end it. The agent no longer ends a session after five
+minutes of silence (`SESSION_IDLE_TIMEOUT_S=0`; a number of seconds brings the timeout
+back). It still ends when you press **End conversation**, close the page, or lose the
+connection.
+
+**History** (top left of the voice page) opens a side panel of your past conversations,
+newest first, each titled by the first thing you said. Open one to read the dialogue, and
+press **Continue by voice** to pick it up: the new turns join the same conversation on the
+tape, and Kairos is given its last `RESUME_MAX_TURNS` turns back so it knows what was said.
+A conversation that is running cannot be continued a second time, and you have to end the
+current one before continuing another.
+
+Behind it: `GET /conversations`, `GET /conversations/{session_id}`, and an optional
+`resume_session_id` on `POST /sessions`. All three only ever see the caller's own rows.
+
+Nothing to migrate. To try it, restart both servers and reload the page:
+
+```bash
+CONTEXT_SOURCES=true make api
+```
+
+```bash
+make web
+```
+
 ### The Mirror (N13)
 
 The editable "what Kairos has learned about you" page, at

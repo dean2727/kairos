@@ -96,6 +96,7 @@ class DecisionProcessor(FrameProcessor):
         lookups: LookupCoordinator | None = None,
         llm: FrameProcessor | None = None,
         context: ContextSession | None = None,
+        first_turn_index: int = 0,
         **kwargs,
     ) -> None:
         """Wire the decision layer into a session's pipeline.
@@ -121,6 +122,8 @@ class DecisionProcessor(FrameProcessor):
                 inference. Omitted, the instruction travels down the pipeline.
             context: The session's view of Dean's workspace, when the context
                 sources are on.
+            first_turn_index: Index the first turn gets. Above zero when an
+                earlier conversation is being continued.
             **kwargs: Forwarded to :class:`FrameProcessor`.
 
         Raises:
@@ -140,7 +143,7 @@ class DecisionProcessor(FrameProcessor):
         self._lookups = lookups
         self._llm = llm
         self._context = context
-        self._turn_index = 0
+        self._turn_index = first_turn_index
         self._rephrase_count = 0
         self._previous_transcript = ""
         self._speculation: _Speculation | None = None

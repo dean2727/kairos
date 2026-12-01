@@ -5,6 +5,8 @@ TypeScript is generated from these schemas rather than kept in step by hand.
 """
 
 import uuid
+from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,9 +16,15 @@ class SessionRequest(BaseModel):
 
     Carries no identity: the caller is whoever their bearer token says they
     are, so a session can never be opened against someone else's account.
+
+    Attributes:
+        resume_session_id: A past conversation of the caller's to continue.
+            Omitted, a new conversation starts.
     """
 
     model_config = ConfigDict(frozen=True)
+
+    resume_session_id: uuid.UUID | None = None
 
 
 class SessionResponse(BaseModel):
@@ -97,3 +105,72 @@ class HealthResponse(BaseModel):
 
     status: str = Field("ok")
     active_sessions: int
+
+
+class ConversationItem(BaseModel):
+    """One past conversation, as an entry in the history list.
+
+    Attributes:
+        session_id: The conversation's id.
+        started_at: When it began.
+        last_at: When it was last active.
+        turns: How many times the person spoke in it.
+        opening: The first thing the person said, shown as its title.
+        live: Whether it is running right now.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    session_id: uuid.UUID
+    started_at: datetime
+    last_at: datetime
+    turns: int
+    opening: str
+    live: bool
+
+
+class ConversationList(BaseModel):
+    """The caller's past conversations, most recently active first.
+
+    Attributes:
+        conversations: The list entries.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    conversations: list[ConversationItem]
+
+
+class ConversationTurn(BaseModel):
+    """One exchange in a conversation.
+
+    Attributes:
+        kind: ``utterance`` when the person spoke; ``async_result`` when
+            Kairos reported a lookup on its own.
+        said: What the person said; empty on an ``async_result`` turn.
+        reply: What Kairos said, if it answered.
+        at: When the turn happened.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["utterance", "async_result"]
+    said: str
+    reply: str | None
+    at: datetime
+
+
+class ConversationDetail(BaseModel):
+    """One conversation's dialogue, oldest turn first.
+
+    Attributes:
+        session_id: The conversation's id.
+        live: Whether it is running right now.
+        turns: The dialogue.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    session_id: uuid.UUID
+    live: bool
+    turns: list[ConversationTurn]

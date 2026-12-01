@@ -44,7 +44,8 @@ export interface KairosSession extends TurnMachineState {
   session: SessionResponse | null;
   /** Attach this to an <audio> element so Kairos can be heard. */
   audioRef: React.RefObject<HTMLAudioElement | null>;
-  connect: () => Promise<void>;
+  /** Start a conversation, or continue the past one whose id is given. */
+  connect: (resumeSessionId?: string) => Promise<void>;
   disconnect: () => Promise<void>;
   startTalking: () => Promise<void>;
   stopTalking: () => Promise<void>;
@@ -57,9 +58,9 @@ export interface KairosSession extends TurnMachineState {
  * is open, and each edge is sent to the agent as an app message, which is what
  * makes endpointing deterministic on the server.
  */
-/** Shown when the agent leaves, which it does after a few minutes of silence. */
+/** Shown when the agent leaves on its own (its process stopped, or an idle timeout is set). */
 const AGENT_LEFT_MESSAGE =
-  "Kairos ended the conversation after a few minutes of silence. Start again when you are ready.";
+  "Kairos left the conversation. Start a new one, or continue this one from History.";
 
 export function useKairosSession(): KairosSession {
   const [state, dispatch] = useReducer(turnReducer, initialTurnState);
@@ -85,11 +86,11 @@ export function useKairosSession(): KairosSession {
     };
   }, [teardown]);
 
-  const connect = useCallback(async () => {
+  const connect = useCallback(async (resumeSessionId?: string) => {
     if (callRef.current) return;
     dispatch({ kind: "connecting" });
     try {
-      const created = await createSession(token);
+      const created = await createSession(token, resumeSessionId);
       setSession(created);
 
       const call = Daily.createCallObject({

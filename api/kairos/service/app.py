@@ -28,6 +28,7 @@ from kairos.service.auth import (
     sign_in_with_google,
 )
 from kairos.service.daily import DailyClient
+from kairos.service.history import router as history_router
 from kairos.service.mirror import router as mirror_router
 from kairos.service.refresh import RefreshManager
 from kairos.service.schemas import (
@@ -38,7 +39,12 @@ from kairos.service.schemas import (
     SessionResponse,
     SignInResponse,
 )
-from kairos.service.sessions import SessionManager, SessionStartError
+from kairos.service.sessions import (
+    ConversationLiveError,
+    ConversationNotFoundError,
+    SessionManager,
+    SessionStartError,
+)
 from kairos.service.settings import service_settings
 
 logger = logging.getLogger(__name__)
@@ -204,21 +210,31 @@ def create_app(
 
     @app.post("/sessions", response_model=SessionResponse, status_code=status.HTTP_201_CREATED)
     async def create_session(request: SessionRequest, user: CurrentUser) -> SessionResponse:
-        """Start a conversation for the signed-in user and return the room.
+        """Start a conversation, or continue a past one, and return the room.
 
         Args:
-            request: The (empty) request body; identity comes from the token.
+            request: May name a past conversation to continue; identity comes
+                from the token.
             user: The authenticated user.
 
         Returns:
             Room URL, meeting token, and session id.
 
         Raises:
-            HTTPException: 401 if not signed in, 503 if the room or agent could
-                not be started.
+            HTTPException: 401 if not signed in, 404 if the conversation to
+                continue is not the caller's, 409 if it is already running,
+                503 if the room or agent could not be started.
         """
         try:
-            return await app.state.sessions.start(user.id)
+            return await app.state.sessions.start(user.id, request.resume_session_id)
+        except ConversationNotFoundError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="no such conversation"
+            ) from exc
+        except ConversationLiveError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="that conversation is already running"
+            ) from exc
         except SessionStartError as exc:
             logger.exception("session start failed")
             raise HTTPException(
@@ -239,6 +255,7 @@ def create_app(
         return HealthResponse(active_sessions=app.state.sessions.active_sessions)
 
     app.include_router(mirror_router)
+    app.include_router(history_router)
 
     return app
 

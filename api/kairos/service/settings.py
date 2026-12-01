@@ -25,6 +25,8 @@ class ServiceSettings(BaseSettings):
         allowed_origins: Origins the browser client may call from.
         refresh_stale_minutes: How long a ``running`` Mirror refresh record is
             trusted before it is treated as dead (crash recovery).
+        history_max_conversations: Most past conversations listed.
+        history_max_turns: Most rows returned when one conversation is opened.
     """
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
@@ -37,6 +39,8 @@ class ServiceSettings(BaseSettings):
         validation_alias="ALLOWED_ORIGINS",
     )
     refresh_stale_minutes: int = Field(30, validation_alias="REFRESH_STALE_MINUTES")
+    history_max_conversations: int = Field(100, validation_alias="HISTORY_MAX_CONVERSATIONS")
+    history_max_turns: int = Field(500, validation_alias="HISTORY_MAX_TURNS")
 
 
 @lru_cache

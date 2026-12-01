@@ -23,6 +23,8 @@ from kairos.models import (
     ArmPosterior,
     ChannelPrecision,
     CommitmentStatus,
+    ConversationSummary,
+    DecisionKind,
     DetectorReliability,
     DigestFact,
     FeatureValue,
@@ -823,6 +825,64 @@ class PostgresRepository:
         except Exception as exc:
             logger.exception("get_latest_refresh failed")
             raise RepositoryError(f"get_latest_refresh failed: {exc}") from exc
+
+    async def list_conversations(
+        self, user_id: uuid.UUID, limit: int = 100
+    ) -> list[ConversationSummary]:
+        """See ``Repository.list_conversations``.
+
+        Args:
+            user_id: The user's id.
+            limit: Maximum conversations returned.
+
+        Returns:
+            One summary per conversation, most recently active first.
+
+        Raises:
+            RepositoryError: On connection failure.
+        """
+        spoken = TraceRow.decision_kind == DecisionKind.UTTERANCE.value
+        last_at = func.max(TraceRow.created_at)
+        summaries = (
+            select(
+                TraceRow.session_id,
+                func.min(TraceRow.created_at),
+                last_at,
+                func.count().filter(spoken),
+            )
+            .where(TraceRow.user_id == user_id)
+            .group_by(TraceRow.session_id)
+            .order_by(last_at.desc())
+            .limit(limit)
+        )
+        try:
+            async with self._sessions() as session:
+                rows = (await session.execute(summaries)).all()
+                # DISTINCT ON keeps each conversation's earliest spoken row: its title.
+                openings = (
+                    select(TraceRow.session_id, TraceRow.transcript)
+                    .where(
+                        TraceRow.user_id == user_id,
+                        TraceRow.session_id.in_([row[0] for row in rows]),
+                        spoken,
+                    )
+                    .distinct(TraceRow.session_id)
+                    .order_by(TraceRow.session_id, TraceRow.created_at)
+                )
+                opening = dict((await session.execute(openings)).all())
+        except Exception as exc:
+            logger.exception("list_conversations failed")
+            raise RepositoryError(f"list_conversations failed: {exc}") from exc
+        return [
+            ConversationSummary(
+                session_id=session_id,
+                started_at=started_at,
+                last_at=newest,
+                turns=turns,
+                opening=opening.get(session_id, ""),
+            )
+            for session_id, started_at, newest, turns in rows
+        ]
 
     async def get_latest_trace_time(self, user_id: uuid.UUID) -> datetime | None:
         """See ``Repository.get_latest_trace_time``.
