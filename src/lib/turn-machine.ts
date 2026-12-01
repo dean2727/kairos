@@ -25,11 +25,12 @@ export type TurnAction =
   | { kind: "talk-start" }
   | { kind: "talk-end" }
   | { kind: "left" }
+  | { kind: "ended"; message: string }
   | { kind: "failed"; message: string };
 
 export interface TurnMachineState {
   phase: Phase;
-  /** Why we are in the error phase; null otherwise. */
+  /** Why we are in the error phase, or why the agent ended the session; null otherwise. */
   message: string | null;
 }
 
@@ -86,6 +87,9 @@ export function turnReducer(state: TurnMachineState, action: TurnAction): TurnMa
       return { phase: action.state, message: null };
     case "left":
       return { phase: "offline", message: null };
+    case "ended":
+      // The agent left on its own. Not an error, but the person should know why.
+      return { phase: "offline", message: action.message };
     case "failed":
       return { phase: "error", message: action.message };
   }

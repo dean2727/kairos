@@ -4,6 +4,7 @@ import Daily, {
   type DailyCall,
   type DailyEventObjectAppMessage,
   type DailyEventObjectFatalError,
+  type DailyEventObjectParticipantLeft,
   type DailyEventObjectTrack,
 } from "@daily-co/daily-js";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
@@ -56,6 +57,10 @@ export interface KairosSession extends TurnMachineState {
  * is open, and each edge is sent to the agent as an app message, which is what
  * makes endpointing deterministic on the server.
  */
+/** Shown when the agent leaves, which it does after a few minutes of silence. */
+const AGENT_LEFT_MESSAGE =
+  "Kairos ended the conversation after a few minutes of silence. Start again when you are ready.";
+
 export function useKairosSession(): KairosSession {
   const [state, dispatch] = useReducer(turnReducer, initialTurnState);
   const [session, setSession] = useState<SessionResponse | null>(null);
@@ -106,6 +111,15 @@ export function useKairosSession(): KairosSession {
         void element.play();
       });
       call.on("left-meeting", () => dispatch({ kind: "left" }));
+      call.on("participant-left", (event?: DailyEventObjectParticipantLeft) => {
+        if (!event || event.participant.local) return;
+        // The agent is the only other participant. Once it is gone nothing will
+        // answer, so a turn started now would wait on "deciding" forever.
+        void teardown().then(() => {
+          setSession(null);
+          dispatch({ kind: "ended", message: AGENT_LEFT_MESSAGE });
+        });
+      });
       call.on("error", (event?: DailyEventObjectFatalError) => {
         dispatch({ kind: "failed", message: event?.errorMsg ?? "The call dropped." });
       });

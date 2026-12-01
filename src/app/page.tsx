@@ -26,6 +26,9 @@ export default function Home() {
 
       <div className="flex flex-col items-center gap-3" aria-live="polite">
         <p className="text-sm text-neutral-300">{phaseLabel(machine)}</p>
+        {session.phase === "offline" && session.message ? (
+          <p className="max-w-sm text-center text-xs text-neutral-400">{session.message}</p>
+        ) : null}
         {session.phase === "error" && session.message ? (
           <p className="max-w-sm text-center text-xs text-rose-300">{session.message}</p>
         ) : null}
