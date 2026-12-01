@@ -49,6 +49,10 @@ class ContextSettings(BaseSettings):
             chat search.
         transcript_search_results: Passages a chat search returns.
         transcript_passage_chars: Characters kept per passage.
+        transcript_relevance_floor: Share of the best match's score a chat
+            message needs before recency picks among them.
+        transcript_read_chars: Most characters of one message a whole-message
+            read returns; a longer one loses its middle.
         transcript_recency_half_life_days: Age at which a passage's recency
             bonus has halved.
         memory_max_results: Records returned by a memory search.
@@ -103,12 +107,17 @@ class ContextSettings(BaseSettings):
     transcript_reply_chars: int = Field(600, validation_alias="CONTEXT_TRANSCRIPT_REPLY_CHARS")
     transcript_search_days: int = Field(14, validation_alias="CONTEXT_TRANSCRIPT_SEARCH_DAYS")
     transcript_search_files: int = Field(20, validation_alias="CONTEXT_TRANSCRIPT_SEARCH_FILES")
-    # The tail of a long session holds its latest work; 2 MiB reads in tens of milliseconds.
+    # A busy chat writes megabytes of tool output an hour; 16 MiB still reaches the morning.
+    # Measured: 140 ms for one project, 250 ms for all, tool-output lines skipped unread.
     transcript_search_bytes: int = Field(
-        2 * 1024 * 1024, validation_alias="CONTEXT_TRANSCRIPT_SEARCH_BYTES"
+        16 * 1024 * 1024, validation_alias="CONTEXT_TRANSCRIPT_SEARCH_BYTES"
     )
     transcript_search_results: int = Field(4, validation_alias="CONTEXT_TRANSCRIPT_SEARCH_RESULTS")
     transcript_passage_chars: int = Field(600, validation_alias="CONTEXT_TRANSCRIPT_PASSAGE_CHARS")
+    transcript_read_chars: int = Field(6000, validation_alias="CONTEXT_TRANSCRIPT_READ_CHARS")
+    transcript_relevance_floor: float = Field(
+        0.6, validation_alias="CONTEXT_TRANSCRIPT_RELEVANCE_FLOOR"
+    )
     transcript_recency_half_life_days: float = Field(
         3.0, validation_alias="CONTEXT_TRANSCRIPT_RECENCY_HALF_LIFE_DAYS"
     )

@@ -32,6 +32,8 @@ _HELPER_PROMPTS = ("Name this chat from the user's first request",)
 # User records Claude Code writes itself: the summary that opens a compacted session.
 _INJECTED_PROMPTS = ("This session is being continued from a previous conversation",)
 _ROLES = frozenset(("user", "assistant"))
+# A line longer than this is tool output, not a message someone wrote: skipped unread.
+_MESSAGE_LINE_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -349,13 +351,20 @@ def _file_matches(
     if codex and fixed_cwd is None:
         return
     mtime = path.stat().st_mtime
-    for line in _tail_lines(path, max_bytes):
-        lowered = line.lower()
-        # Cheap screen first: most lines are tool traffic that names none of the terms.
-        if not any(term in lowered for term in terms):
+    wanted = [term.encode() for term in terms]
+    with path.open("rb") as handle:
+        size = handle.seek(0, 2)
+        handle.seek(max(0, size - max_bytes))
+        lines = handle.read().splitlines()
+    for raw in lines:
+        # Screen as bytes: tool output fills most of a file, and a typed message is never huge.
+        if len(raw) > _MESSAGE_LINE_BYTES:
+            continue
+        lowered = raw.lower()
+        if not any(term in lowered for term in wanted):
             continue
         try:
-            record = json.loads(line)
+            record = json.loads(raw)
         except json.JSONDecodeError:
             continue
         if not isinstance(record, dict):

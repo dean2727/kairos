@@ -321,7 +321,7 @@ wording, timeouts and the up-front budget are `TOOL_*` in `.env.example`.
 
 ### Real sources (plan 003, G2)
 
-With `CONTEXT_SOURCES=true`, Kairos can read your workspace on this Mac through three
+With `CONTEXT_SOURCES=true`, Kairos can read your workspace on this Mac through four
 tools. All are read-only, all say where an answer came from and how old it is, and
 everything they return is stripped of anything shaped like a key or token first.
 
@@ -330,11 +330,17 @@ everything they return is stripped of anything shaped like a key or token first.
 | `agent_status` | Orca terminals | "What is that agent doing?", "Is it done?" |
 | `recent_work` | git and the agents' session transcripts (Claude Code, Codex) | "What did I do yesterday?", "Did that get pushed?", "Catch me up" |
 | `search_memory` | The agents' own chats (original text), then Claude Mem's summaries, both ranked by Kairos | "How are we doing with X?", "What did we decide about X?", "Where did we land on Y?" |
+| `read_chat` | One agent message, whole | "What's in that list?", "What are the 15 minutes of manual work?" |
 
 Chats are read from every Claude profile on the Mac: `~/.claude/projects` and any
 `~/.claude-<name>/projects`, such as a second account's profile. Set
 `CONTEXT_CLAUDE_TRANSCRIPTS_DIRS` to add other folders. A chat search reads only the
-end of the newest 20 files from the last 14 days, so it stays well under a second.
+end of the newest 20 files from the last 14 days (16 MB each, skipping tool output
+unread), so it stays well under a second.
+
+Chat results show excerpts. Each excerpt carries a short ref (`m3`), and `read_chat`
+takes the ref back and returns that exact message whole, so a follow-up such as "what's
+on that list?" is answered from the agent's own words rather than a guess.
 
 Read-only is enforced in one place, [runner.py](api/kairos/context/runner.py): only
 `orca terminal list`, `orca terminal read`, `orca worktree list`, `git log` and
@@ -361,7 +367,9 @@ Things to say, with the web client running (`make web`):
 3. "Where did we land on the wake word in Kairos?" You hear a decision from Claude Mem,
    described as a summary, with its age.
 4. "In zero to twenty, how are we doing with the Notion hub?" You hear what the coding
-   agent last reported about it in its chat, with how long ago.
+   agent last reported about it in its chat, with how long ago, in two or three sentences.
+5. Then "what's left for me to do?" Kairos reads that report whole and gives you its
+   list. It says it can't see something rather than filling the gap.
 
 ### Knowing which project you mean (plan 003, G3)
 
