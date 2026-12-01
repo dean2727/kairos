@@ -43,6 +43,10 @@ class InvalidGoogleTokenError(AuthError):
     """Raised when Google's ID token is absent, malformed, or not ours."""
 
 
+class AccountNotAllowedError(AuthError):
+    """Raised when a verified Google account is not on this deployment's allowlist."""
+
+
 class InvalidSessionTokenError(AuthError):
     """Raised when a Kairos session JWT is malformed, expired, or unsigned."""
 
@@ -57,6 +61,9 @@ class AuthSettings(BaseSettings):
             flow, so this is also how often a user re-authenticates.
         jwt_algorithm: Signing algorithm for the session token.
         jwt_issuer: ``iss`` claim written and required on session tokens.
+        allowed_emails: The only Google accounts that may use this deployment.
+            Empty admits any account Google lets through. Set it wherever a
+            session can read private sources, such as the Mac's workspace.
     """
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
@@ -68,6 +75,7 @@ class AuthSettings(BaseSettings):
     jwt_ttl_days: int = Field(30, validation_alias="JWT_TTL_DAYS")
     jwt_algorithm: str = Field("HS256", validation_alias="JWT_ALGORITHM")
     jwt_issuer: str = Field("kairos", validation_alias="JWT_ISSUER")
+    allowed_emails: list[str] = Field(default_factory=list, validation_alias="ALLOWED_EMAILS")
 
 
 @lru_cache
@@ -242,6 +250,22 @@ def read_session_token(token: str) -> uuid.UUID:
 _bearer = HTTPBearer(auto_error=False)
 
 
+def account_allowed(email: str | None) -> bool:
+    """Say whether an account may use this deployment.
+
+    Args:
+        email: The account's verified email, if it has one on record.
+
+    Returns:
+        ``True`` when no allowlist is set, or the email is on it.
+
+    Raises:
+        ConfigError: If auth settings are missing.
+    """
+    allowed = {entry.strip().lower() for entry in auth_settings().allowed_emails}
+    return not allowed or (email is not None and email.strip().lower() in allowed)
+
+
 async def current_user(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
@@ -261,8 +285,8 @@ async def current_user(
 
     Raises:
         HTTPException: 401 if the token is missing, invalid, or names a user
-            this deployment does not have; 503 if the repository is unavailable
-            or failing.
+            this deployment does not have; 403 if the account is not on the
+            allowlist; 503 if the repository is unavailable or failing.
     """
     if credentials is None or not credentials.credentials:
         raise HTTPException(
@@ -298,6 +322,11 @@ async def current_user(
             detail="sign-in required",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if not account_allowed(user.email):
+        # A token minted before the allowlist existed must not outlive it.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="this account is not allowed here"
+        )
     return user
 
 
@@ -321,10 +350,14 @@ async def sign_in_with_google(repo: Repository, credential: str) -> tuple[User, 
 
     Raises:
         InvalidGoogleTokenError: If Google's token is rejected.
+        AccountNotAllowedError: If the account is not on the allowlist. No
+            user row is created for it.
         RepositoryError: If the user row cannot be read or created.
         ConfigError: If auth settings are missing.
     """
     identity = await verify_google_credential(credential)
+    if not account_allowed(identity.email):
+        raise AccountNotAllowedError("account is not on the allowlist")
     existing = await repo.get_user_by_google_sub(identity.google_sub)
     if existing is None:
         await repo.add_user(identity)

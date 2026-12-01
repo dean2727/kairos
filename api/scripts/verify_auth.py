@@ -8,6 +8,7 @@ expired token is refused, and no data endpoint answers without one.
 """
 
 import logging
+import os
 import sys
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -25,6 +26,9 @@ from kairos.service.auth import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The accounts here are made up, so a local ALLOWED_EMAILS must not apply to them.
+os.environ["ALLOWED_EMAILS"] = "[]"
 
 # Every route that must refuse an anonymous caller, as (method, path).
 _GUARDED: tuple[tuple[str, str], ...] = (

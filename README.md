@@ -73,6 +73,14 @@ JWT_SECRET=$(openssl rand -hex 32)   # already generated in .env
 While the consent screen is in *Testing*, only accounts listed under **Audience → Test users**
 can sign in. Add your own address there, or publish the app.
 
+`ALLOWED_EMAILS` is Kairos's own gate on top of Google's: a JSON list of the only accounts
+that may sign in or use a token. Empty admits any account Google lets through. Set it
+wherever a session can read private sources (`CONTEXT_SOURCES=true`):
+
+```bash
+ALLOWED_EMAILS=["you@example.com"]
+```
+
 Check the half Kairos owns — token round trip, forged and expired tokens refused, and every
 data route closed to anonymous callers. No Google account or network needed:
 
@@ -399,6 +407,43 @@ Things to say:
    says which project it looked in.
 2. Then "is it done yet?" The read carries over to the same project.
 3. "What did I do yesterday?" The answer covers every project.
+
+### On the phone (Tailscale)
+
+Kairos with the context sources has to run on the Mac, where the sources are. The phone
+reaches it over [Tailscale](https://tailscale.com), a private network between your own
+devices, so nothing is exposed to the public internet. Phone browsers only give the
+microphone to HTTPS pages, and Tailscale provides the certificate.
+
+The page calls the API through `/backend`, a same-origin path the web server forwards to
+`API_PROXY_TARGET`, so it works from whatever address it is served at.
+
+One-time setup:
+
+1. Install Tailscale on the Mac and the phone and sign in to the same account on both.
+2. In the Tailscale admin console, under DNS, turn on MagicDNS and HTTPS Certificates.
+3. Put the page on the tailnet (it prints the address, `https://<mac>.<tailnet>.ts.net`):
+
+   ```bash
+   tailscale serve --bg 3000
+   ```
+
+4. Add that address to the Google OAuth client's **Authorized JavaScript origins**.
+5. In `.env`: `NEXT_PUBLIC_API_URL=/backend`, `DEV_ALLOWED_ORIGINS=*.ts.net`, and
+   `ALLOWED_EMAILS` set to your own account.
+
+Each time, with the Mac awake and Orca open:
+
+```bash
+CONTEXT_SOURCES=true make api
+```
+
+```bash
+make web
+```
+
+On the phone, with Tailscale on, open the address in Safari, sign in, and use Share → Add
+to Home Screen (or a Shortcut with "Open URL") for one-tap access.
 
 ### The Mirror (N13)
 

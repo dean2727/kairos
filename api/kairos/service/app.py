@@ -21,6 +21,7 @@ from kairos.memory.llm import DigestLLMClient, default_digest_client
 from kairos.models import User
 from kairos.repository import PostgresRepository, Repository, RepositoryError
 from kairos.service.auth import (
+    AccountNotAllowedError,
     CurrentUser,
     InvalidGoogleTokenError,
     auth_settings,
@@ -158,8 +159,9 @@ def create_app(
             The bearer token, its expiry, and the account it speaks for.
 
         Raises:
-            HTTPException: 401 if Google rejects the credential, 503 if the
-                user row cannot be read or created.
+            HTTPException: 401 if Google rejects the credential, 403 if the
+                account is not allowed here, 503 if the user row cannot be
+                read or created.
         """
         repo: Repository | None = getattr(request.app.state, "repo", None)
         if repo is None:
@@ -172,6 +174,11 @@ def create_app(
             logger.exception("google sign-in rejected")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="google sign-in failed"
+            ) from exc
+        except AccountNotAllowedError as exc:
+            logger.exception("google sign-in refused: account not on the allowlist")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="this account is not allowed here"
             ) from exc
         except RepositoryError as exc:
             logger.exception("google sign-in could not resolve the user row")
