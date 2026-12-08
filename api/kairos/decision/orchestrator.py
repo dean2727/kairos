@@ -64,6 +64,7 @@ class RelationshipState(BaseModel):
     broken_commitment: bool = False
     has_stated_history: bool = True
     challenge_rejected: bool = False
+    can_hold_silence: bool = False
 
 
 class DecisionRequest(BaseModel):

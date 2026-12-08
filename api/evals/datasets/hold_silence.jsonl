@@ -1,0 +1,8 @@
+{"input": {"transcript": "What time is my meeting with Sam tomorrow?"}, "expected": {"hold": false}, "metadata": {"labeled_by": "draft", "why": "complete question, waiting on an answer"}}
+{"input": {"transcript": "Can you check whether the deploy went out?"}, "expected": {"hold": false}, "metadata": {"labeled_by": "draft", "why": "complete request"}}
+{"input": {"transcript": "Remind me what we decided about pricing."}, "expected": {"hold": false}, "metadata": {"labeled_by": "draft", "why": "complete request"}}
+{"input": {"transcript": "Okay, that makes sense, thanks."}, "expected": {"hold": false}, "metadata": {"labeled_by": "draft", "why": "a closing, not a pause"}}
+{"input": {"transcript": "So the thing with the launch is"}, "expected": {"hold": true}, "metadata": {"labeled_by": "draft", "why": "trailing clause"}}
+{"input": {"transcript": "I'm trying to decide between moving the offsite and"}, "expected": {"hold": true}, "metadata": {"labeled_by": "draft", "why": "a choice with one option named"}}
+{"input": {"transcript": "There are two problems with the new onboarding flow. The first is that people skip the import step."}, "expected": {"hold": true}, "metadata": {"labeled_by": "draft", "why": "announced two, gave one"}}
+{"input": {"transcript": "Honestly I don't know if I should push back on Dana or just"}, "expected": {"hold": true}, "metadata": {"labeled_by": "draft", "why": "weighing, stopped before the choice"}}

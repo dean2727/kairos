@@ -39,6 +39,7 @@ from kairos.agent.notify import NullNotifier, TurnStateNotifier
 from kairos.agent.prosody import SessionTimingTracker
 from kairos.agent.settings import AgentSettings, agent_settings
 from kairos.agent.text_similarity import normalize_words
+from kairos.models import HOLD_SILENCE
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +53,20 @@ class TurnSettledFrame(SystemFrame):
     ``has_content`` says whether the turn produced something to answer: true
     means a response is on its way (the client should see "responding"), false
     means nothing was transcribed (the client can return to idle right away).
+    ``move`` names the arm chosen for the reply, when one was.
     """
 
     has_content: bool
+    move: str | None = None
+
+
+@dataclass
+class HoldSilenceFrame(SystemFrame):
+    """Pushed upstream by the decision layer when it chose to hold silence.
+
+    The gate reopens the turn, so whatever the person says next joins what
+    they already said, and answers anyway if they stay quiet too long.
+    """
 
 
 @dataclass
@@ -160,6 +172,8 @@ class TurnGate(FrameProcessor):
         self._reply_in_flight = False
         self._tentative = False
         self._settling_tentative = False
+        self._move: str | None = None
+        self._hold_timer: asyncio.Task | None = None
 
     @property
     def mic_open(self) -> bool:
@@ -214,6 +228,58 @@ class TurnGate(FrameProcessor):
         self._idle_watch = None
         if watch is not None:
             await self.cancel_task(watch)
+
+    async def _stop_hold_timer(self) -> None:
+        """Cancel the wait on a held silence, if one is running.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        timer = self._hold_timer
+        self._hold_timer = None
+        if timer is not None:
+            await self.cancel_task(timer)
+
+    async def _answer_after_hold(self) -> None:
+        """Close a held turn once the person has stayed quiet for the whole hold.
+
+        Raises:
+            asyncio.CancelledError: When they speak, or the turn closes, first.
+        """
+        await asyncio.sleep(self._settings.hold_silence_max_s)
+        self._hold_timer = None
+        logger.info(
+            "held silence for %.1fs with nothing more said; answering",
+            self._settings.hold_silence_max_s,
+        )
+        await self.release()
+
+    async def _on_hold(self) -> None:
+        """Reopen the turn Kairos just chose to stay quiet on.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        await self._stop_idle_watchdog()
+        self._reply_in_flight = False
+        if self._mic_open:
+            return
+        self._mic_open = True
+        self._timing.open_turn()
+        await self.push_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        await self.push_frame(UserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        await self._notifier.notify_state(TurnState.LISTENING, HOLD_SILENCE)
+        self._hold_timer = self.create_task(self._answer_after_hold(), "hold_silence")
+
+    async def note_speech(self) -> None:
+        """Hear that the person started speaking again during a held silence.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        if self._hold_timer is not None:
+            logger.info("the person went on during the held silence")
+            await self._stop_hold_timer()
 
     async def press(self, *, wait_for_words: bool = False) -> None:
         """Open the user's turn, cancelling the reply if one is on its way.
@@ -322,6 +388,8 @@ class TurnGate(FrameProcessor):
         if not self._mic_open:
             logger.debug("push-to-talk release ignored: mic not open")
             return
+        if self._hold_timer is not None and self._hold_timer is not asyncio.current_task():
+            await self._stop_hold_timer()
         self._mic_open = False
         self._timing.close_turn()
         if self._tentative:
@@ -332,7 +400,7 @@ class TurnGate(FrameProcessor):
             await self.push_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
             await self.push_frame(UserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
             logger.info("turn over the reply closed with no words; the reply carries on")
-            await self._notifier.notify_state(self._reply_state())
+            await self._notifier.notify_state(self._reply_state(), self._reply_move())
             return
         self._reply_in_flight = True
         await self.push_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
@@ -355,6 +423,17 @@ class TurnGate(FrameProcessor):
         if self._bot_speaking:
             return TurnState.SPEAKING
         return TurnState.RESPONDING if self._reply_in_flight else TurnState.IDLE
+
+    def _reply_move(self) -> str | None:
+        """Name the move of the reply still under way, if there is one.
+
+        Returns:
+            The arm name, or ``None`` when no reply is under way.
+
+        Raises:
+            Exception: Never.
+        """
+        return self._move if self._bot_speaking or self._reply_in_flight else None
 
     async def _on_turn_settled(self, frame: TurnSettledFrame) -> None:
         """Move the client past "deciding" once the decision layer settles.
@@ -380,10 +459,11 @@ class TurnGate(FrameProcessor):
         if self._mic_open:
             return
         self._reply_in_flight = frame.has_content
+        self._move = frame.move
         if self._bot_speaking:
             return
         if frame.has_content:
-            await self._notifier.notify_state(TurnState.RESPONDING)
+            await self._notifier.notify_state(TurnState.RESPONDING, self._move)
             # The budget plus the cold-start allowance is the longest a first
             # audio may legitimately take; past that the answer is presumed lost.
             await self._arm_idle_watchdog(
@@ -396,12 +476,13 @@ class TurnGate(FrameProcessor):
             await self._notifier.notify_state(TurnState.IDLE)
 
     async def cleanup(self) -> None:
-        """Release the watchdog before the processor goes away.
+        """Release the watchdog and hold timer before the processor goes away.
 
         Raises:
             asyncio.CancelledError: If teardown is itself cancelled.
         """
         await self._stop_idle_watchdog()
+        await self._stop_hold_timer()
         await super().cleanup()
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
@@ -423,6 +504,9 @@ class TurnGate(FrameProcessor):
         if isinstance(frame, TurnSettledFrame):
             await self._on_turn_settled(frame)
             return
+        if isinstance(frame, HoldSilenceFrame):
+            await self._on_hold()
+            return
 
         if isinstance(frame, BotStartedSpeakingFrame) and not self._bot_speaking:
             await self._stop_idle_watchdog()
@@ -430,7 +514,7 @@ class TurnGate(FrameProcessor):
             self._bot_started_at = time.monotonic()
             await self._events.on_first_audio(self._timing.record_first_audio_latency())
             if not self._tentative:
-                await self._notifier.notify_state(TurnState.SPEAKING)
+                await self._notifier.notify_state(TurnState.SPEAKING, self._move)
         elif isinstance(frame, BotStoppedSpeakingFrame) and self._bot_speaking:
             self._bot_speaking = False
             self._timing.note_bot_stopped_speaking()
@@ -452,6 +536,7 @@ class TurnGate(FrameProcessor):
                     "a lookup was acknowledged but never answered",
                 )
             else:
+                self._move = None
                 await self._notifier.notify_state(TurnState.IDLE)
 
         await self.push_frame(frame, direction)

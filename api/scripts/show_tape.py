@@ -27,7 +27,7 @@ from sqlalchemy import select
 from kairos.db.engine import build_engine, build_session_factory
 from kairos.db.orm import TraceRow
 from kairos.logging_conf import setup_logging
-from kairos.models import DecisionKind, FeatureValue, Signal, Trace
+from kairos.models import HOLD_SILENCE, DecisionKind, FeatureValue, Signal, Trace
 from kairos.repository import PostgresRepository, Repository, RepositoryError
 
 logger = logging.getLogger(__name__)
@@ -150,7 +150,8 @@ def _print_turn(trace: Trace, signals: Iterable[Signal]) -> None:
     print(f"  draws    {_format_draws(trace.draws, trace.chosen_arm)}")
     print(f"  raw      {_format_features(trace.raw_features)}")
     print(f"  calib    {_format_features(trace.calibrated_features)}")
-    print(f"  kairos   {trace.response or '— (no response recorded)'}")
+    silent = "— (held silence)" if trace.chosen_arm == HOLD_SILENCE else "— (no response recorded)"
+    print(f"  kairos   {trace.response or silent}")
     reported = list(signals)
     if reported:
         print("  signals  " + "  ".join(_signal_summary(signal) for signal in reported))

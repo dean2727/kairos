@@ -649,6 +649,26 @@ uv run python scripts/verify_auto_turn.py --text "So I was thinking that"  # an 
 You should see the finished question end within a few hundred milliseconds of the
 speech, and the unfinished one held for about `SMART_TURN_STOP_S`.
 
+### Holding silence
+
+In robot sessions Kairos has a seventh move, `hold_silence`: when your turn ends it can
+say nothing and keep listening, so you can finish the thought. Whatever you say next
+joins what you already said and is answered once. If you say nothing for
+`HOLD_SILENCE_MAX_S`, it answers what you said, and it will not hold again on that
+silence. Each hold is a row on the tape with no response (`show_tape.py` prints
+`— (held silence)`), and what followed is written against it as `silence_resumed`,
+`silence_expired` or `silence_prompted` (you said "hello?").
+
+`kairos.state` messages now carry `move`, the arm chosen for the reply, so the robot
+can show it. The web page ignores it.
+
+The eval for the hold-or-answer choice (needs `OPENROUTER_API_KEY` and
+`BRAINTRUST_API_KEY`; see `api/evals/README.md`):
+
+```bash
+cd api && uv run braintrust eval evals/eval_hold_silence.py
+```
+
 ## Pre-memory voice testing
 
 How to shake down everything that exists before the memory layer: the gate, the arms,

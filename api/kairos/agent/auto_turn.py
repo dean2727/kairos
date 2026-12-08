@@ -120,8 +120,9 @@ class AutoTurnEnder(FrameProcessor):
 
         state = await self._vad.analyze_audio(audio)
         paused = False
-        if state == VADState.SPEAKING:
+        if state == VADState.SPEAKING and not self._speaking:
             self._speaking = True
+            await self._gate.note_speech()
         elif state == VADState.QUIET and self._speaking:
             self._speaking = False
             paused = True

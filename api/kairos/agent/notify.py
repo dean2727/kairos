@@ -17,11 +17,12 @@ logger = logging.getLogger(__name__)
 class TurnStateNotifier(Protocol):
     """Publishes turn-state changes to whoever is listening."""
 
-    async def notify_state(self, state: TurnState) -> None:
+    async def notify_state(self, state: TurnState, move: str | None = None) -> None:
         """Publish a turn state.
 
         Args:
             state: The state the conversation just entered.
+            move: The move chosen for the reply, when one is known.
 
         Raises:
             Exception: Implementations must not raise; transport failures are
@@ -33,16 +34,17 @@ class TurnStateNotifier(Protocol):
 class NullNotifier:
     """Drops notifications, for pipelines with no client to tell."""
 
-    async def notify_state(self, state: TurnState) -> None:
+    async def notify_state(self, state: TurnState, move: str | None = None) -> None:
         """Ignore the state change.
 
         Args:
             state: The state the conversation just entered.
+            move: The move chosen for the reply, when one is known.
 
         Raises:
             Exception: Never.
         """
-        logger.debug("turn state %s (no notifier attached)", state)
+        logger.debug("turn state %s move %s (no notifier attached)", state, move)
 
 
 class DailyStateNotifier:
@@ -59,16 +61,17 @@ class DailyStateNotifier:
         """
         self._transport = transport
 
-    async def notify_state(self, state: TurnState) -> None:
+    async def notify_state(self, state: TurnState, move: str | None = None) -> None:
         """Broadcast a turn state as a Daily app message.
 
         Args:
             state: The state the conversation just entered.
+            move: The move chosen for the reply, when one is known.
 
         Raises:
             Exception: Never; a failed notification must not break the call.
         """
-        message = AgentStateMessage(state=state).model_dump(mode="json")
+        message = AgentStateMessage(state=state, move=move).model_dump(mode="json")
         try:
             await self._transport.output().send_message(
                 DailyOutputTransportMessageFrame(message=message)

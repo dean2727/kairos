@@ -33,6 +33,9 @@ Checks:
         silence and for the reply's own echo, and cuts it off at real words.
     11. A turn reopened before it was answered is folded into the new one:
         one tape row, one stop reaching the aggregator.
+    12. Holding silence: offered only where Kairos ends the turn; it asks the
+        model nothing, reopens the turn, answers the whole thought once, and
+        writes what followed (went on, or ran out) against the hold.
    10. The winning playbook reaches the model as a system-instruction delta
        ahead of the stop frame, so the move is chosen before dispatch.
    11. A turn that restates the previous one is logged as a rephrase.
@@ -75,13 +78,16 @@ from kairos.agent.signals import (
     DETECTOR_COMPLETED,
     DETECTOR_FIRST_AUDIO,
     DETECTOR_REPHRASE,
+    DETECTOR_SILENCE_EXPIRED,
+    DETECTOR_SILENCE_RESUMED,
     TurnRecorder,
 )
 from kairos.agent.stt import KairosDeepgramSTTService, build_stt_service, filler_words_query_param
-from kairos.agent.turn_gate import TentativeTurnFrame, TurnGate
+from kairos.agent.turn_gate import HoldSilenceFrame, TentativeTurnFrame, TurnGate
+from kairos.decision.gate import GateContext, feasible_arms
 from kairos.decision.readers_llm import InterpretationSamples, StakesLabel
 from kairos.logging_conf import setup_logging
-from kairos.models import ArmPosterior, Signal, Trace, User
+from kairos.models import HOLD_SILENCE, ArmPosterior, Signal, Trace, User
 from kairos.sensei import load_corpus
 
 logger = logging.getLogger(__name__)
@@ -456,17 +462,20 @@ class RecordingNotifier:
             MemoryError: Effectively never.
         """
         self.states: list[TurnState] = []
+        self.moves: list[str | None] = []
 
-    async def notify_state(self, state: TurnState) -> None:
-        """Record a published state.
+    async def notify_state(self, state: TurnState, move: str | None = None) -> None:
+        """Record a published state and the move it carried.
 
         Args:
             state: The state published.
+            move: The move published with it, if any.
 
         Raises:
             MemoryError: Effectively never.
         """
         self.states.append(state)
+        self.moves.append(move)
 
 
 def _check(label: str, condition: bool) -> None:
@@ -811,6 +820,142 @@ async def check_reopened_turn() -> None:
         _check("one stop reaches the aggregator", len(stops) == 1)
 
 
+async def check_hold_silence() -> None:
+    """Check the hold_silence move through the gate and the decision layer.
+
+    Raises:
+        VerificationError: If a hold speaks, loses words, or never answers.
+    """
+    constitution = load_corpus().constitution
+    _check(
+        "holding silence is not offered on push-to-talk",
+        HOLD_SILENCE not in feasible_arms(GateContext(), constitution),
+    )
+    _check(
+        "holding silence is offered where Kairos ends the turn",
+        HOLD_SILENCE in feasible_arms(GateContext(can_hold_silence=True), constitution),
+    )
+
+    notifier = RecordingNotifier()
+    gate = TurnGate(
+        timing=SessionTimingTracker(),
+        events=TurnRecorder(user_id=uuid.uuid4(), repo=FakeRepository()),
+        notifier=notifier,
+        settings=AgentSettings(HOLD_SILENCE_MAX_S=0.3),
+    )
+    async with _Harness(gate) as harness:
+        await gate.press()
+        await gate.release()
+        await harness.settle()
+        harness.drain()
+        await harness.send(HoldSilenceFrame(), FrameDirection.UPSTREAM)
+        await harness.settle(0.1)
+        reopened = [type(frame) for frame in harness.drain()]
+        _check("a hold reopens the turn", UserStartedSpeakingFrame in reopened)
+        _check(
+            "the client is told it is listening, holding silence",
+            (notifier.states[-1], notifier.moves[-1]) == (TurnState.LISTENING, HOLD_SILENCE),
+        )
+        await harness.settle(0.4)
+        _check(
+            "a hold with nothing more said closes the turn to answer",
+            UserStoppedSpeakingFrame in [type(frame) for frame in harness.drain()],
+        )
+        await harness.send(HoldSilenceFrame(), FrameDirection.UPSTREAM)
+        await harness.settle(0.1)
+        await gate.note_speech()
+        await harness.settle(0.4)
+        _check(
+            "speaking during a hold keeps the turn open",
+            gate.mic_open and UserStoppedSpeakingFrame not in [type(f) for f in harness.drain()],
+        )
+
+    user = User()
+    repo = FakeRepository()
+    await repo.add_user(user)
+    processor = DecisionProcessor(
+        user_id=user.id,
+        session_id=uuid.uuid4(),
+        repo=repo,
+        timing=SessionTimingTracker(),
+        recorder=TurnRecorder(user_id=user.id, repo=repo),
+        settings=AgentSettings(TURN_STOP_AGGREGATION_MS=50),
+        corpus=load_corpus(),
+        reader_client=MockReaderClient(),
+        model_slug=_MOCK_MODEL_SLUG,
+        can_hold_silence=True,
+    )
+    real_resolve = processor._resolve
+    holds_left = [2]
+
+    async def resolve_holding(transcript: str, rephrase_rate: float) -> object:
+        # The bandit's draw is random; this forces the move under test.
+        decision = await real_resolve(transcript, rephrase_rate)
+        if decision is None or not holds_left[0]:
+            return decision
+        holds_left[0] -= 1
+        return decision.model_copy(update={"chosen_arm": HOLD_SILENCE})
+
+    processor._resolve = resolve_holding
+
+    def upstream(harness: _Harness) -> list[Frame]:
+        frames: list[Frame] = []
+        while not harness.up.empty():
+            frames.append(harness.up.get_nowait())
+        return frames
+
+    async with _Harness(processor) as harness:
+        await harness.send(UserStartedSpeakingFrame())
+        await harness.send(_transcript_frame("so the thing with the launch is", words=None))
+        await harness.send(UserStoppedSpeakingFrame())
+        await harness.settle(0.4)
+        held = harness.drain()
+        _check(
+            "a hold asks the model nothing",
+            not any(isinstance(f, LLMUpdateSettingsFrame) for f in held),
+        )
+        _check(
+            "a hold's stop never reaches the aggregator",
+            not any(isinstance(f, UserStoppedSpeakingFrame) for f in held),
+        )
+        _check(
+            "a hold tells the gate to reopen",
+            any(isinstance(f, HoldSilenceFrame) for f in upstream(harness)),
+        )
+
+        await harness.send(UserStartedSpeakingFrame())
+        await harness.send(_transcript_frame("that we might slip a week", words=None))
+        await harness.send(UserStoppedSpeakingFrame())
+        await harness.settle(0.4)
+        upstream(harness)
+        await harness.send(UserStartedSpeakingFrame())
+        await harness.send(UserStoppedSpeakingFrame())
+        await harness.wait_for(LLMUpdateSettingsFrame)
+        await harness.settle(0.2)
+        rows = sorted(repo.traces.values(), key=lambda trace: trace.turn_index)
+        _check(
+            "two holds and one answer write three rows",
+            [r.chosen_arm == HOLD_SILENCE for r in rows] == [True, True, False],
+        )
+        _check(
+            "the answered row holds the whole thought",
+            rows[-1].transcript == "so the thing with the launch is that we might slip a week",
+        )
+        _check(
+            "holding is not offered again on a silence that ran out",
+            HOLD_SILENCE not in rows[-1].gated_arms,
+        )
+        outcomes = {signal.trace_id: signal.detector for signal in repo.signals}
+        _check(
+            "going on after the first hold is written for it",
+            outcomes.get(rows[0].id) == DETECTOR_SILENCE_RESUMED,
+        )
+        _check(
+            "the second hold running out is written for it",
+            outcomes.get(rows[1].id) == DETECTOR_SILENCE_EXPIRED,
+        )
+
+
 async def check_silent_turn() -> None:
     """Check that a turn with nothing to transcribe releases the client.
 
@@ -1018,6 +1163,7 @@ async def main() -> int:
         await check_turn_gate()
         await check_cutting_in()
         await check_reopened_turn()
+        await check_hold_silence()
         await check_silent_turn()
         await check_decision_wiring()
     except VerificationError:

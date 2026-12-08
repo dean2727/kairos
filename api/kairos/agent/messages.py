@@ -74,3 +74,6 @@ class AgentStateMessage(BaseModel):
 
     type: Literal["kairos.state"] = STATE_MESSAGE_TYPE
     state: TurnState
+    # The move Kairos chose for the reply (an arm name), so a body can show it.
+    # Set while responding and speaking, and on listening when it chose to hold silence.
+    move: str | None = None

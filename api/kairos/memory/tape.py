@@ -12,7 +12,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
-from kairos.models import DecisionKind, Signal, Trace
+from kairos.models import HOLD_SILENCE, DecisionKind, Signal, Trace
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,9 @@ def _render_turn(index: int, trace: Trace, signals: list[Signal]) -> str:
     if trace.decision_kind is DecisionKind.ASYNC_RESULT:
         # Nobody spoke on this row, so it must not render as something the user said.
         lines = [f"[{index}] kairos (lookup result): {trace.response or ''}"]
+    elif trace.chosen_arm == HOLD_SILENCE:
+        # The words are repeated in full on the next turn; here only the pause is news.
+        lines = [f"[{index}] kairos held silence after the user said: {trace.transcript}"]
     else:
         lines = [f"[{index}] user: {trace.transcript}"]
         if trace.response:

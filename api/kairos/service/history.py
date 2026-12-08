@@ -9,6 +9,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Request, status
 
+from kairos.models import HOLD_SILENCE
 from kairos.repository import Repository, RepositoryError
 from kairos.service.auth import CurrentUser
 from kairos.service.schemas import (
@@ -133,5 +134,7 @@ async def read_conversation(
                 at=trace.created_at,
             )
             for trace in reversed(newest_first)
+            # A held silence's words come again, in full, on the turn that followed it.
+            if trace.chosen_arm != HOLD_SILENCE
         ],
     )

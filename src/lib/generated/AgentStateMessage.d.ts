@@ -16,6 +16,7 @@ export type Type = "kairos.state";
  * arrives, so a slow answer never reads as the agent having gone idle.
  */
 export type TurnState = "idle" | "listening" | "deciding" | "responding" | "speaking";
+export type Move = string | null;
 
 /**
  * Agent to client: the turn state changed.
@@ -23,4 +24,5 @@ export type TurnState = "idle" | "listening" | "deciding" | "responding" | "spea
 export interface AgentStateMessage {
   type?: Type;
   state: TurnState;
+  move?: Move;
 }

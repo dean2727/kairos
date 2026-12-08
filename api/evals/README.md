@@ -36,3 +36,22 @@ Datasets are line-delimited JSON, one labeled example per line, each with
 scorer checks). Add rows from real tape excerpts as failure modes show up —
 especially cases where a contradiction should become an exception, or where a
 commitment should be attested `broken`.
+
+## Hold or answer (`hold_silence`)
+
+`eval_hold_silence.py` checks the decision layer's choice at the end of a robot turn:
+hold silence (the person was mid-thought) or answer. Each row in
+`datasets/hold_silence.jsonl` is the words said before a pause and a hand label. The
+task runs the real readers once per row, then draws the move `HOLD_EVAL_DRAWS` times
+with fixed seeds; the score is how often the draw agrees with the label.
+
+```bash
+cd api
+uv run braintrust eval evals/eval_hold_silence.py                         # population prior
+HOLD_EVAL_USER_ID=<your-user-uuid> uv run braintrust eval evals/eval_hold_silence.py
+```
+
+The first eight rows are drafts (`"labeled_by": "draft"`). Replace them with real pause
+moments from your own tape: `show_tape.py` marks holds as `— (held silence)`, and the
+rows after them show whether you went on.
+

@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from kairos.config import ConfigError
-from kairos.models import ARMS
+from kairos.models import ARMS, HOLD_SILENCE
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +81,9 @@ class GateContext(BaseModel):
             commitment, pattern) a challenge could be grounded in.
         challenge_rejected: The user already heard this challenge and chose
             otherwise — the matter is closed.
+        can_hold_silence: Kairos ends this session's turns, and the person
+            said something since the last hold ran out. Only then can staying
+            quiet give them room rather than leave them waiting.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -89,6 +92,7 @@ class GateContext(BaseModel):
     broken_commitment: bool = False
     has_stated_history: bool = True
     challenge_rejected: bool = False
+    can_hold_silence: bool = False
 
 
 class _GateRule(BaseModel):
@@ -207,6 +211,9 @@ def feasible_arms(context: GateContext, constitution_text: str) -> list[str]:
         if rule.anchor in constitution_text and rule.applies(context, threshold)
         for arm in rule.forbidden_arms
     }
+    if not context.can_hold_silence:
+        # Not a value constraint, so no constitution anchor: silence is simply unavailable.
+        forbidden.add(HOLD_SILENCE)
     feasible = [arm for arm in ARMS if arm not in forbidden]
 
     if not feasible:

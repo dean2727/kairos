@@ -11,10 +11,16 @@ one, so what the person said before and after the interruption is one turn.
 The chosen playbook reaches the model as a system-instruction delta, which
 leaves the conversation history untouched: each turn gets its own move without
 rewriting what was already said.
+
+Where Kairos ends the turn, it may choose to hold silence: nothing is said, the
+turn reopens, and what the person says next joins what they already said. What
+they do next (go on, say nothing, or ask "hello?") is written as that choice's
+outcome.
 """
 
 import asyncio
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -36,9 +42,14 @@ from pipecat.services.settings import LLMSettings
 from kairos.agent.lookups import LookupCoordinator
 from kairos.agent.prosody import SessionTimingTracker
 from kairos.agent.settings import AgentSettings, agent_settings
-from kairos.agent.signals import TurnRecorder
+from kairos.agent.signals import (
+    DETECTOR_SILENCE_EXPIRED,
+    DETECTOR_SILENCE_PROMPTED,
+    DETECTOR_SILENCE_RESUMED,
+    TurnRecorder,
+)
 from kairos.agent.text_similarity import normalize_words, word_similarity
-from kairos.agent.turn_gate import TentativeTurnFrame, TurnSettledFrame
+from kairos.agent.turn_gate import HoldSilenceFrame, TentativeTurnFrame, TurnSettledFrame
 from kairos.context.session import ContextSession, TurnContext
 from kairos.decision.orchestrator import (
     Decision,
@@ -54,7 +65,7 @@ from kairos.decision.orchestrator import (
 from kairos.decision.readers_llm import ReaderLLMClient
 from kairos.decision.readers_types import ReaderInput
 from kairos.memory import MemoryStore, TurnMemory
-from kairos.models import FeatureValue
+from kairos.models import HOLD_SILENCE, FeatureValue
 from kairos.repository import Repository, RepositoryError
 from kairos.sensei import SenseiCorpus
 
@@ -64,6 +75,15 @@ _MS_PER_S = 1000.0
 
 # Arms that count as a challenge for the autonomy gate (constitution rule 5).
 _CHALLENGE_ARMS = frozenset({"push_back"})
+
+
+@dataclass
+class _Hold:
+    """A held silence waiting to see what the person does next."""
+
+    trace_id: uuid.UUID
+    parts: int
+    started: float
 
 
 @dataclass
@@ -100,6 +120,7 @@ class DecisionProcessor(FrameProcessor):
         context: ContextSession | None = None,
         first_turn_index: int = 0,
         heard: Callable[[str], Awaitable[bool]] | None = None,
+        can_hold_silence: bool = False,
         **kwargs,
     ) -> None:
         """Wire the decision layer into a session's pipeline.
@@ -130,6 +151,9 @@ class DecisionProcessor(FrameProcessor):
             heard: Told what a tentative turn has transcribed so far; says
                 whether it is now a real turn (the gate's ``hear_words``).
                 Omitted, every turn is real from the start.
+            can_hold_silence: Whether staying quiet is on offer. Only where
+                Kairos ends the turn, so the person is not left holding a
+                talk button waiting for an answer that is not coming.
             **kwargs: Forwarded to :class:`FrameProcessor`.
 
         Raises:
@@ -163,6 +187,8 @@ class DecisionProcessor(FrameProcessor):
         self._tentative = False
         self._tentative_from = 0
         self._held_finals: list[tuple[Frame, FrameDirection]] = []
+        self._can_hold_silence = can_hold_silence
+        self._hold: _Hold | None = None
         # Set after a push_back turn so later turns can close the matter.
         self._challenge_rejected = False
 
@@ -441,6 +467,7 @@ class DecisionProcessor(FrameProcessor):
             has_stated_history=self._turn_index > 0 or memory.has_facts,
             challenge_rejected=self._challenge_rejected,
             broken_commitment=memory.broken_commitment,
+            can_hold_silence=self._can_hold_silence and not self._hold_ran_out(),
         )
         logger.debug(
             "relationship inputs: has_stated_history=%s challenge_rejected=%s broken_commitment=%s",
@@ -449,6 +476,19 @@ class DecisionProcessor(FrameProcessor):
             state.broken_commitment,
         )
         return state
+
+    def _hold_ran_out(self) -> bool:
+        """Say whether the last hold ended with nothing more said.
+
+        Holding again then would only leave the person waiting longer.
+
+        Returns:
+            ``True`` while a hold is open and no words have followed it.
+
+        Raises:
+            Exception: Never.
+        """
+        return self._hold is not None and len(self._pending_parts) <= self._hold.parts
 
     def _request(
         self,
@@ -708,10 +748,82 @@ class DecisionProcessor(FrameProcessor):
         decision = await self._resolve(transcript, rephrase_rate)
         self._committing = True
         try:
+            await self._close_hold(settled_parts)
+            if decision is not None and decision.chosen_arm == HOLD_SILENCE:
+                await self._hold_silence(decision, transcript, settled_parts)
+                return
             del self._pending_parts[:settled_parts]
             await self._commit_turn(decision, transcript, is_rephrase)
         finally:
             self._committing = False
+
+    async def _hold_silence(self, decision: Decision, transcript: str, parts: int) -> None:
+        """Say nothing, keep the words, and have the gate reopen the turn.
+
+        No instruction is installed and the stop never reaches the aggregator,
+        so the model is not asked anything. The trace row is written with no
+        response; what follows the hold is its outcome.
+
+        Args:
+            decision: The turn's decision (``hold_silence``).
+            transcript: What has been said so far.
+            parts: How many finals that covers.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        settled = decision.model_copy(update={"transcript": transcript})
+        try:
+            await self._repo.insert_trace(settled.to_trace())
+        except RepositoryError:
+            logger.exception("could not write the hold %s; holding anyway", settled.trace_id)
+        else:
+            self._recorder.bind(settled.trace_id)
+        self._hold = _Hold(trace_id=settled.trace_id, parts=parts, started=time.monotonic())
+        self._turn_index += 1
+        self._held_stop = None
+        logger.info("holding silence on turn %d; the turn stays open", self._turn_index - 1)
+        await self.push_frame(HoldSilenceFrame(), FrameDirection.UPSTREAM)
+
+    async def _close_hold(self, settled_parts: int) -> None:
+        """Write what followed an open hold, now that the turn is being decided again.
+
+        Args:
+            settled_parts: How many finals the turn being settled covers.
+
+        Raises:
+            RepositoryError: Never; write failures are logged by the recorder.
+        """
+        hold = self._hold
+        if hold is None:
+            return
+        self._hold = None
+        if self._recorder.trace_id != hold.trace_id:
+            return
+        waited_s = round(time.monotonic() - hold.started, 2)
+        after = " ".join(self._pending_parts[hold.parts : settled_parts])
+        words = normalize_words(after)
+        if not words:
+            detector = DETECTOR_SILENCE_EXPIRED
+        elif " ".join(words) in self._prompt_phrases():
+            detector = DETECTOR_SILENCE_PROMPTED
+        else:
+            detector = DETECTOR_SILENCE_RESUMED
+        logger.info("after the held silence: %s (%d words, %.1fs)", detector, len(words), waited_s)
+        await self._recorder.on_silence_outcome(
+            detector, {"words": len(words), "waited_s": waited_s}
+        )
+
+    def _prompt_phrases(self) -> set[str]:
+        """Normalize the configured "are you there?" phrases for matching.
+
+        Returns:
+            Each phrase as its normalized words joined by single spaces.
+
+        Raises:
+            TypeError: If a configured phrase is not a string.
+        """
+        return {" ".join(normalize_words(phrase)) for phrase in self._settings.hold_prompt_phrases}
 
     async def _commit_turn(
         self, decision: Decision | None, transcript: str, is_rephrase: bool
@@ -747,7 +859,10 @@ class DecisionProcessor(FrameProcessor):
         self._previous_transcript = transcript
         # Even a failed decision proceeds to the LLM on the previous prompt,
         # so an answer is coming either way.
-        await self.push_frame(TurnSettledFrame(has_content=True), FrameDirection.UPSTREAM)
+        move = None if decision is None else decision.chosen_arm
+        await self.push_frame(
+            TurnSettledFrame(has_content=True, move=move), FrameDirection.UPSTREAM
+        )
 
     async def _install(self, instruction: str) -> None:
         """Put this turn's instruction in force before the turn's inference can run.

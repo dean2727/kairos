@@ -22,6 +22,10 @@ DETECTOR_BARGE_IN = "barge_in"
 DETECTOR_REPHRASE = "rephrase"
 DETECTOR_COMPLETED = "response_completed"
 DETECTOR_FIRST_AUDIO = "first_audio_latency"
+# What followed a hold_silence: these are its reward channel, since it has no response.
+DETECTOR_SILENCE_RESUMED = "silence_resumed"
+DETECTOR_SILENCE_EXPIRED = "silence_expired"
+DETECTOR_SILENCE_PROMPTED = "silence_prompted"
 
 
 class TurnRecorder:
@@ -128,6 +132,18 @@ class TurnRecorder:
             RepositoryError: Never; see :meth:`_write`.
         """
         await self._write(DETECTOR_COMPLETED, {})
+
+    async def on_silence_outcome(self, detector: str, payload: dict) -> None:
+        """Report what the person did after Kairos held silence.
+
+        Args:
+            detector: One of the ``DETECTOR_SILENCE_*`` names.
+            payload: Detector-specific measurements.
+
+        Raises:
+            RepositoryError: Never; write failures are logged and swallowed.
+        """
+        await self._write(detector, payload)
 
     async def on_rephrase(self, similarity: float) -> None:
         """Record that this turn restated the previous one.

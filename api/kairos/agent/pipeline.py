@@ -291,6 +291,7 @@ async def run_session(
         context=workspace,
         first_turn_index=session.first_turn_index,
         heard=gate.hear_words,
+        can_hold_silence=session.turn_mode is TurnMode.AUTO,
     )
     after_llm: list[FrameProcessor] = [responses]
     prior = _prior_messages(session.history)

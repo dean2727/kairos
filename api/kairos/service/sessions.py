@@ -15,6 +15,7 @@ from kairos.agent.messages import TurnMode
 from kairos.agent.pipeline import run_session
 from kairos.agent.session import AgentSession, PriorTurn
 from kairos.agent.settings import AgentSettings, agent_settings
+from kairos.models import HOLD_SILENCE
 from kairos.repository import Repository, RepositoryError
 from kairos.service.daily import DailyClient, DailyError
 from kairos.service.schemas import SessionResponse
@@ -129,9 +130,11 @@ class SessionManager:
             raise SessionStartError(f"could not read the conversation: {exc}") from exc
         if not newest_first:
             raise ConversationNotFoundError("no such conversation")
+        # A held silence's words come again, in full, on the turn that followed it.
         history = tuple(
             PriorTurn(said=trace.transcript, reply=trace.response)
             for trace in reversed(newest_first)
+            if trace.chosen_arm != HOLD_SILENCE
         )
         return history, max(trace.turn_index for trace in newest_first) + 1
 

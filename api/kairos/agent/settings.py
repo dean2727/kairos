@@ -81,6 +81,11 @@ class AgentSettings(BaseSettings):
             is held open when Smart Turn says the person sounds unfinished.
         smart_turn_max_duration_s: How much of the end of the turn's audio
             Smart Turn listens to (its model's window).
+        hold_silence_max_s: When Kairos chooses to hold silence, how long it
+            waits for the person to go on before it answers anyway.
+        hold_prompt_phrases: What someone says when a hold went on too long
+            ("hello?"). Heard as the whole of what follows a hold, it counts
+            against holding.
     """
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
@@ -124,6 +129,19 @@ class AgentSettings(BaseSettings):
     smart_turn_stop_s: float = Field(3.0, gt=0, validation_alias="SMART_TURN_STOP_S")
     smart_turn_max_duration_s: float = Field(
         8.0, gt=0, validation_alias="SMART_TURN_MAX_DURATION_S"
+    )
+    hold_silence_max_s: float = Field(6.0, gt=0, validation_alias="HOLD_SILENCE_MAX_S")
+    hold_prompt_phrases: list[str] = Field(
+        default_factory=lambda: [
+            "hello",
+            "hello hello",
+            "you there",
+            "are you there",
+            "jarvis",
+            "kairos",
+            "did you hear me",
+        ],
+        validation_alias="HOLD_PROMPT_PHRASES",
     )
 
 

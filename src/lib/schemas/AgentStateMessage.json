@@ -23,6 +23,18 @@
     },
     "state": {
       "$ref": "#/$defs/TurnState"
+    },
+    "move": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Move"
     }
   },
   "required": [
