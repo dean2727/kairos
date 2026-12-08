@@ -75,6 +75,12 @@ class AgentSettings(BaseSettings):
         tool_slow_timeout_s: Longest a slow lookup may run.
         tool_prefetch_timeout_ms: Budget for a lookup that starts alongside
             the readers; one that overruns is left out of the turn.
+        auto_turn_vad_stop_s: In ``auto`` sessions, how much quiet marks a
+            pause worth asking Smart Turn about.
+        smart_turn_stop_s: In ``auto`` sessions, the longest silence a turn
+            is held open when Smart Turn says the person sounds unfinished.
+        smart_turn_max_duration_s: How much of the end of the turn's audio
+            Smart Turn listens to (its model's window).
     """
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
@@ -84,17 +90,13 @@ class AgentSettings(BaseSettings):
     deepgram_language: str = Field("en-US", validation_alias="DEEPGRAM_LANGUAGE")
     deepgram_filler_words: bool = Field(True, validation_alias="DEEPGRAM_FILLER_WORDS")
     deepgram_smart_format: bool = Field(False, validation_alias="DEEPGRAM_SMART_FORMAT")
-    deepgram_profanity_filter: bool = Field(
-        False, validation_alias="DEEPGRAM_PROFANITY_FILTER"
-    )
+    deepgram_profanity_filter: bool = Field(False, validation_alias="DEEPGRAM_PROFANITY_FILTER")
     elevenlabs_model: str = Field("eleven_flash_v2_5", validation_alias="ELEVENLABS_MODEL")
     audio_in_sample_rate: int = Field(16000, validation_alias="AUDIO_IN_SAMPLE_RATE")
     audio_out_sample_rate: int = Field(24000, validation_alias="AUDIO_OUT_SAMPLE_RATE")
     turn_stop_aggregation_ms: int = Field(250, validation_alias="TURN_STOP_AGGREGATION_MS")
     speculative_min_words: int = Field(4, validation_alias="SPECULATIVE_MIN_WORDS")
-    material_change_threshold: float = Field(
-        0.8, validation_alias="MATERIAL_CHANGE_THRESHOLD"
-    )
+    material_change_threshold: float = Field(0.8, validation_alias="MATERIAL_CHANGE_THRESHOLD")
     rephrase_similarity_threshold: float = Field(
         0.8, validation_alias="REPHRASE_SIMILARITY_THRESHOLD"
     )
@@ -118,6 +120,11 @@ class AgentSettings(BaseSettings):
     tool_slow_timeout_s: float = Field(300.0, validation_alias="TOOL_SLOW_TIMEOUT_S")
     # The readers take about 1 s at the median (S8); a lookup must not become the wait.
     tool_prefetch_timeout_ms: int = Field(1000, validation_alias="TOOL_PREFETCH_TIMEOUT_MS")
+    auto_turn_vad_stop_s: float = Field(0.2, gt=0, validation_alias="AUTO_TURN_VAD_STOP_S")
+    smart_turn_stop_s: float = Field(3.0, gt=0, validation_alias="SMART_TURN_STOP_S")
+    smart_turn_max_duration_s: float = Field(
+        8.0, gt=0, validation_alias="SMART_TURN_MAX_DURATION_S"
+    )
 
 
 @lru_cache

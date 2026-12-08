@@ -11,6 +11,7 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable
 
+from kairos.agent.messages import TurnMode
 from kairos.agent.pipeline import run_session
 from kairos.agent.session import AgentSession, PriorTurn
 from kairos.agent.settings import AgentSettings, agent_settings
@@ -167,7 +168,10 @@ class SessionManager:
             logger.info("session %s ended", session_id)
 
     async def start(
-        self, user_id: uuid.UUID, resume_session_id: uuid.UUID | None = None
+        self,
+        user_id: uuid.UUID,
+        resume_session_id: uuid.UUID | None = None,
+        turn_mode: TurnMode = TurnMode.PUSH_TO_TALK,
     ) -> SessionResponse:
         """Create a conversation, or continue a past one, and start its agent.
 
@@ -177,6 +181,7 @@ class SessionManager:
         Args:
             user_id: The signed-in user the conversation belongs to.
             resume_session_id: A past conversation of theirs to continue.
+            turn_mode: Who ends the person's turn: their client, or Kairos.
 
         Returns:
             The joining details for the browser.
@@ -212,6 +217,7 @@ class SessionManager:
             token=agent_token,
             history=history,
             first_turn_index=first_turn_index,
+            turn_mode=turn_mode,
         )
         task = asyncio.create_task(self._runner(session), name=f"session-{session_id}")
         self._tasks[session_id] = task

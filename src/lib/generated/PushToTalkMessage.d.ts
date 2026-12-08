@@ -13,6 +13,7 @@ export type Type = "kairos.ptt";
  * the UI toggles on each press.
  */
 export type PushToTalkState = "down" | "up";
+export type WaitForWords = boolean;
 
 /**
  * Client to agent: the talk button changed state.
@@ -20,4 +21,5 @@ export type PushToTalkState = "down" | "up";
 export interface PushToTalkMessage {
   type?: Type;
   state: PushToTalkState;
+  wait_for_words?: WaitForWords;
 }

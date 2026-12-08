@@ -7,7 +7,12 @@ the decision layer be the thing under test in Phase 2.
 
 Pressing the button while the bot is still speaking is a barge-in: it cancels
 the bot's speech and is reported as a friction signal, because an interruption
-is a real-time measurement of what the current move cost the user.
+is a real-time measurement of what the current move cost the user. A press
+while the reply is still being prepared cancels that reply too.
+
+A client that opens turns on any speech-like sound (the desk robot) can ask
+for a tentative turn instead: the reply carries on until words are heard, and
+a turn that closes with none (a cough) leaves it untouched.
 """
 
 import asyncio
@@ -33,6 +38,7 @@ from kairos.agent.messages import TurnState
 from kairos.agent.notify import NullNotifier, TurnStateNotifier
 from kairos.agent.prosody import SessionTimingTracker
 from kairos.agent.settings import AgentSettings, agent_settings
+from kairos.agent.text_similarity import normalize_words
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +55,18 @@ class TurnSettledFrame(SystemFrame):
     """
 
     has_content: bool
+
+
+@dataclass
+class TentativeTurnFrame(SystemFrame):
+    """Pushed by the gate around a turn opened over a reply it has not cut off.
+
+    ``opened`` true comes just before the turn's start frames; false comes
+    just before its stop frames when it closed with no words heard, so the
+    decision layer drops what it held for it.
+    """
+
+    opened: bool
 
 
 class TurnEvents(Protocol):
@@ -103,6 +121,7 @@ class TurnGate(FrameProcessor):
         notifier: TurnStateNotifier | None = None,
         settings: AgentSettings | None = None,
         reply_pending: Callable[[], bool] | None = None,
+        reply_text: Callable[[], str] | None = None,
         **kwargs,
     ) -> None:
         """Create the gate.
@@ -116,6 +135,9 @@ class TurnGate(FrameProcessor):
             reply_pending: Says whether more of the reply is still coming when
                 speech stops (a lookup was acknowledged and not yet answered).
                 Omitted, speech stopping always ends the reply.
+            reply_text: What the current reply says so far. Words heard over
+                a reply that all appear in it are taken as its own echo.
+                Omitted, every word counts as the person's.
             **kwargs: Forwarded to :class:`FrameProcessor`.
 
         Raises:
@@ -128,11 +150,16 @@ class TurnGate(FrameProcessor):
         self._notifier = notifier or NullNotifier()
         self._settings = settings or agent_settings()
         self._reply_pending = reply_pending
+        self._reply_text = reply_text
         self._mic_open = False
         self._bot_speaking = False
         self._bot_started_at: float | None = None
         self._interrupted = False
         self._idle_watch: asyncio.Task | None = None
+        # From a closed turn until its reply ends or is given up.
+        self._reply_in_flight = False
+        self._tentative = False
+        self._settling_tentative = False
 
     @property
     def mic_open(self) -> bool:
@@ -159,6 +186,7 @@ class TurnGate(FrameProcessor):
         """
         await asyncio.sleep(timeout_ms / _MS_PER_S)
         logger.info("%s; returning the client to idle", reason)
+        self._reply_in_flight = False
         await self._notifier.notify_state(TurnState.IDLE)
 
     async def _arm_idle_watchdog(self, timeout_ms: float, reason: str) -> None:
@@ -187,8 +215,12 @@ class TurnGate(FrameProcessor):
         if watch is not None:
             await self.cancel_task(watch)
 
-    async def press(self) -> None:
-        """Open the user's turn, cancelling the bot's speech if it is talking.
+    async def press(self, *, wait_for_words: bool = False) -> None:
+        """Open the user's turn, cancelling the reply if one is on its way.
+
+        Args:
+            wait_for_words: Over a reply, open the turn tentatively: the reply
+                carries on until :meth:`hear_words` confirms the person spoke.
 
         Raises:
             kairos.repository.RepositoryError: If the barge-in signal cannot be
@@ -197,24 +229,89 @@ class TurnGate(FrameProcessor):
         if self._mic_open:
             logger.debug("push-to-talk press ignored: mic already open")
             return
-        await self._stop_idle_watchdog()
-        if self._bot_speaking:
-            elapsed_ms = (
-                None
-                if self._bot_started_at is None
-                else (time.monotonic() - self._bot_started_at) * _MS_PER_S
-            )
-            self._interrupted = True
-            # Cancel in-flight TTS and flush the output buffer before the new
-            # turn's audio arrives; the frame reaches every processor.
-            await self.broadcast_interruption()
-            await self._events.on_barge_in(elapsed_ms)
-            logger.info("barge-in %.0fms into the bot's response", elapsed_ms or 0.0)
+        replying = self._bot_speaking or self._reply_in_flight
+        self._tentative = replying and wait_for_words
+        if self._tentative:
+            await self.push_frame(TentativeTurnFrame(opened=True), FrameDirection.DOWNSTREAM)
+            logger.info("turn opened over the reply; it carries on until words are heard")
+        elif replying:
+            await self._cut_reply()
+        else:
+            await self._stop_idle_watchdog()
         self._mic_open = True
         self._timing.open_turn()
         await self.push_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self.push_frame(UserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self._notifier.notify_state(TurnState.LISTENING)
+
+    async def _cut_reply(self) -> None:
+        """Cancel the reply in progress, whether it is speaking or still coming.
+
+        Raises:
+            kairos.repository.RepositoryError: If the barge-in signal cannot be
+                written.
+        """
+        await self._stop_idle_watchdog()
+        self._reply_in_flight = False
+        # Cancel in-flight generation and TTS and flush the output buffer
+        # before the new turn's audio arrives; the frame reaches every processor.
+        await self.broadcast_interruption()
+        if not self._bot_speaking:
+            logger.info("cancelled a reply that had not started speaking")
+            return
+        elapsed_ms = (
+            None
+            if self._bot_started_at is None
+            else (time.monotonic() - self._bot_started_at) * _MS_PER_S
+        )
+        self._interrupted = True
+        await self._events.on_barge_in(elapsed_ms)
+        logger.info("barge-in %.0fms into the bot's response", elapsed_ms or 0.0)
+
+    def _is_echo(self, words: list[str]) -> bool:
+        """Say whether heard words are only the reply coming back through the mic.
+
+        Args:
+            words: Normalized words heard.
+
+        Returns:
+            ``True`` when every word appears in the reply so far.
+
+        Raises:
+            TypeError: If the reply text callback returns a non-string.
+        """
+        if self._reply_text is None:
+            return False
+        spoken = set(normalize_words(self._reply_text()))
+        return all(word in spoken for word in words)
+
+    async def hear_words(self, text: str) -> bool:
+        """Confirm a tentative turn once the person is heard saying something.
+
+        Args:
+            text: A transcript of the open turn so far (interim or final).
+
+        Returns:
+            ``True`` when the turn is a real one: never tentative, or now
+            confirmed (the reply has been cut off). ``False`` while only
+            silence or the reply's own echo has been heard.
+
+        Raises:
+            kairos.repository.RepositoryError: If the barge-in signal cannot be
+                written.
+        """
+        if not self._tentative:
+            return True
+        words = normalize_words(text)
+        if not words:
+            return False
+        if self._is_echo(words):
+            logger.debug("heard only the reply's own words over it; not cutting it off")
+            return False
+        self._tentative = False
+        logger.info("words heard over the reply; cutting it off")
+        await self._cut_reply()
+        return True
 
     async def release(self) -> None:
         """Close the user's turn, which is also the speech-end latency mark.
@@ -227,6 +324,17 @@ class TurnGate(FrameProcessor):
             return
         self._mic_open = False
         self._timing.close_turn()
+        if self._tentative:
+            # Nothing was said over the reply (a cough, a laugh): it carries on.
+            self._tentative = False
+            self._settling_tentative = True
+            await self.push_frame(TentativeTurnFrame(opened=False), FrameDirection.DOWNSTREAM)
+            await self.push_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+            await self.push_frame(UserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+            logger.info("turn over the reply closed with no words; the reply carries on")
+            await self._notifier.notify_state(self._reply_state())
+            return
+        self._reply_in_flight = True
         await self.push_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self.push_frame(UserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self._notifier.notify_state(TurnState.DECIDING)
@@ -234,6 +342,19 @@ class TurnGate(FrameProcessor):
         await self._arm_idle_watchdog(
             self._settings.silent_turn_timeout_ms, "turn closed but never settled"
         )
+
+    def _reply_state(self) -> TurnState:
+        """Name what the reply is doing, for a client whose turn just closed.
+
+        Returns:
+            Speaking, responding, or idle.
+
+        Raises:
+            Exception: Never.
+        """
+        if self._bot_speaking:
+            return TurnState.SPEAKING
+        return TurnState.RESPONDING if self._reply_in_flight else TurnState.IDLE
 
     async def _on_turn_settled(self, frame: TurnSettledFrame) -> None:
         """Move the client past "deciding" once the decision layer settles.
@@ -250,8 +371,16 @@ class TurnGate(FrameProcessor):
         Raises:
             asyncio.CancelledError: If the pipeline is shutting down.
         """
+        quiet_tentative = self._settling_tentative and not frame.has_content
+        self._settling_tentative = False
+        if quiet_tentative:
+            # The reply this turn opened over is still the one on its way.
+            return
         await self._stop_idle_watchdog()
-        if self._mic_open or self._bot_speaking:
+        if self._mic_open:
+            return
+        self._reply_in_flight = frame.has_content
+        if self._bot_speaking:
             return
         if frame.has_content:
             await self._notifier.notify_state(TurnState.RESPONDING)
@@ -300,7 +429,8 @@ class TurnGate(FrameProcessor):
             self._bot_speaking = True
             self._bot_started_at = time.monotonic()
             await self._events.on_first_audio(self._timing.record_first_audio_latency())
-            await self._notifier.notify_state(TurnState.SPEAKING)
+            if not self._tentative:
+                await self._notifier.notify_state(TurnState.SPEAKING)
         elif isinstance(frame, BotStoppedSpeakingFrame) and self._bot_speaking:
             self._bot_speaking = False
             self._timing.note_bot_stopped_speaking()
@@ -308,7 +438,12 @@ class TurnGate(FrameProcessor):
             if not self._interrupted and not more_coming:
                 await self._events.on_response_completed()
             self._interrupted = False
-            if more_coming and not self._mic_open:
+            self._reply_in_flight = more_coming
+            if self._tentative:
+                # The client's turn is open, so it hears nothing until that turn closes.
+                # A reply that ended while they spoke makes what they say the next turn.
+                self._tentative = more_coming
+            elif more_coming and not self._mic_open:
                 # Only the acknowledgment ended; the looked-up answer is still on its way.
                 await self._notifier.notify_state(TurnState.RESPONDING)
                 await self._arm_idle_watchdog(

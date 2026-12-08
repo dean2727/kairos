@@ -28,6 +28,11 @@ Checks:
        the playbook delta is pushed, so the aggregator cannot race ahead.
     9. A materially different final re-fires the readers; multiple finals for
        one utterance join into a single tape row.
+    10. Cutting in: a press while the reply is still being prepared cancels it.
+        A turn opened over a reply with ``wait_for_words`` leaves it alone for
+        silence and for the reply's own echo, and cuts it off at real words.
+    11. A turn reopened before it was answered is folded into the new one:
+        one tape row, one stop reaching the aggregator.
    10. The winning playbook reaches the model as a system-instruction delta
        ahead of the stop frame, so the move is chosen before dispatch.
    11. A turn that restates the previous one is logged as a rephrase.
@@ -73,7 +78,7 @@ from kairos.agent.signals import (
     TurnRecorder,
 )
 from kairos.agent.stt import KairosDeepgramSTTService, build_stt_service, filler_words_query_param
-from kairos.agent.turn_gate import TurnGate
+from kairos.agent.turn_gate import TentativeTurnFrame, TurnGate
 from kairos.decision.readers_llm import InterpretationSamples, StakesLabel
 from kairos.logging_conf import setup_logging
 from kairos.models import ArmPosterior, Signal, Trace, User
@@ -692,6 +697,120 @@ async def check_turn_gate() -> None:
         )
 
 
+async def check_cutting_in() -> None:
+    """Check cancelling a reply still on its way, and tentative turns over a reply.
+
+    Raises:
+        VerificationError: If the gate cuts a reply off at the wrong moment.
+    """
+    repo = FakeRepository()
+    user = User()
+    await repo.add_user(user)
+    trace = Trace(user_id=user.id, session_id=uuid.uuid4(), turn_index=0, transcript="x")
+    await repo.insert_trace(trace)
+    recorder = TurnRecorder(user_id=user.id, repo=repo)
+    recorder.bind(trace.id)
+    notifier = RecordingNotifier()
+    gate = TurnGate(
+        timing=SessionTimingTracker(),
+        events=recorder,
+        notifier=notifier,
+        reply_text=lambda: "The weather tomorrow looks sunny.",
+    )
+
+    def interrupted(frames: list[Frame]) -> bool:
+        return any(isinstance(frame, InterruptionFrame) for frame in frames)
+
+    async with _Harness(gate) as harness:
+        await gate.press()
+        await gate.release()
+        await harness.settle()
+        harness.drain()
+        await gate.press()
+        await harness.settle(0.1)
+        _check("a press while the reply is being prepared cancels it", interrupted(harness.drain()))
+        _check(
+            "cancelling a reply that never spoke is not a barge-in",
+            DETECTOR_BARGE_IN not in repo.detectors(),
+        )
+        await gate.release()
+        await harness.send(BotStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+        await harness.settle(0.1)
+        harness.drain()
+
+        await gate.press(wait_for_words=True)
+        await harness.settle(0.1)
+        opened = harness.drain()
+        _check(
+            "a turn opened over the reply is marked tentative",
+            any(isinstance(f, TentativeTurnFrame) and f.opened for f in opened),
+        )
+        _check("the reply is not cut off by the sound alone", not interrupted(opened))
+        _check("silence does not confirm the turn", not await gate.hear_words(""))
+        _check("the reply's own echo does not confirm it", not await gate.hear_words("the weather"))
+        await gate.release()
+        await harness.settle(0.1)
+        closed = harness.drain()
+        _check(
+            "a tentative turn with no words closes as dropped",
+            any(isinstance(f, TentativeTurnFrame) and not f.opened for f in closed),
+        )
+        _check("the reply carried on through it", not interrupted(closed))
+        _check(
+            "the client is told the reply is still speaking",
+            notifier.states[-1] == TurnState.SPEAKING,
+        )
+
+        await gate.press(wait_for_words=True)
+        await harness.settle()
+        harness.drain()
+        _check("real words confirm the turn", await gate.hear_words("wait, I meant Tuesday"))
+        await harness.settle(0.1)
+        _check("and cut the reply off", interrupted(harness.drain()))
+        _check("that cut is written as a barge-in", DETECTOR_BARGE_IN in repo.detectors())
+        _check("once confirmed, later words pass straight through", await gate.hear_words("the"))
+
+
+async def check_reopened_turn() -> None:
+    """Check that a turn reopened before it was answered joins the new one.
+
+    Raises:
+        VerificationError: If the two halves are answered separately.
+    """
+    user = User()
+    repo = FakeRepository()
+    await repo.add_user(user)
+    processor = DecisionProcessor(
+        user_id=user.id,
+        session_id=uuid.uuid4(),
+        repo=repo,
+        timing=SessionTimingTracker(),
+        recorder=TurnRecorder(user_id=user.id, repo=repo),
+        settings=AgentSettings(TURN_STOP_AGGREGATION_MS=300),
+        corpus=load_corpus(),
+        reader_client=MockReaderClient(),
+        model_slug=_MOCK_MODEL_SLUG,
+    )
+    async with _Harness(processor) as harness:
+        await harness.send(UserStartedSpeakingFrame())
+        await harness.send(_transcript_frame("can you check", words=[("can", 0.0, 0.3)]))
+        await harness.send(UserStoppedSpeakingFrame())
+        await harness.settle(0.05)
+        await harness.send(UserStartedSpeakingFrame())
+        await harness.send(_transcript_frame("the deploy logs", words=[("the", 0.0, 0.3)]))
+        await harness.send(UserStoppedSpeakingFrame())
+        await harness.wait_for(LLMUpdateSettingsFrame)
+        await harness.settle(0.2)
+        stops = [f for f in harness.drain() if isinstance(f, UserStoppedSpeakingFrame)]
+        traces = list(repo.traces.values())
+        _check("the reopened turn writes one tape row", len(traces) == 1)
+        _check(
+            "that row holds both halves",
+            traces[0].transcript == "can you check the deploy logs",
+        )
+        _check("one stop reaches the aggregator", len(stops) == 1)
+
+
 async def check_silent_turn() -> None:
     """Check that a turn with nothing to transcribe releases the client.
 
@@ -897,6 +1016,8 @@ async def main() -> int:
         check_stt_configuration()
         check_prosody()
         await check_turn_gate()
+        await check_cutting_in()
+        await check_reopened_turn()
         await check_silent_turn()
         await check_decision_wiring()
     except VerificationError:

@@ -6,6 +6,14 @@
  */
 
 export type ResumeSessionId = string | null;
+/**
+ * Who ends the person's turn.
+ *
+ * ``push_to_talk``: the client does, with ``up`` (the web page's talk
+ * toggle). ``auto``: Kairos does, when the person sounds finished (the desk
+ * robot, which only opens turns).
+ */
+export type TurnMode = "push_to_talk" | "auto";
 
 /**
  * Ask for a room to talk in.
@@ -16,7 +24,10 @@ export type ResumeSessionId = string | null;
  * Attributes:
  *     resume_session_id: A past conversation of the caller's to continue.
  *         Omitted, a new conversation starts.
+ *     turn_mode: Who ends the person's turn. The web page ends its own with
+ *         the talk toggle; the desk robot asks Kairos to.
  */
 export interface SessionRequest {
   resume_session_id?: ResumeSessionId;
+  turn_mode?: TurnMode;
 }

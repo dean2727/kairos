@@ -32,6 +32,18 @@ class TurnState(StrEnum):
     SPEAKING = "speaking"
 
 
+class TurnMode(StrEnum):
+    """Who ends the person's turn.
+
+    ``push_to_talk``: the client does, with ``up`` (the web page's talk
+    toggle). ``auto``: Kairos does, when the person sounds finished (the desk
+    robot, which only opens turns).
+    """
+
+    PUSH_TO_TALK = "push_to_talk"
+    AUTO = "auto"
+
+
 class PushToTalkState(StrEnum):
     """Whether the client's talk toggle currently has the mic open.
 
@@ -50,6 +62,9 @@ class PushToTalkMessage(BaseModel):
 
     type: Literal["kairos.ptt"] = PTT_MESSAGE_TYPE
     state: PushToTalkState
+    # Only read on ``down`` over a reply: the reply carries on until words are
+    # heard, so a cough or a laugh does not cut it off.
+    wait_for_words: bool = False
 
 
 class AgentStateMessage(BaseModel):

@@ -10,6 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from kairos.agent.messages import TurnMode
+
 
 class SessionRequest(BaseModel):
     """Ask for a room to talk in.
@@ -20,11 +22,14 @@ class SessionRequest(BaseModel):
     Attributes:
         resume_session_id: A past conversation of the caller's to continue.
             Omitted, a new conversation starts.
+        turn_mode: Who ends the person's turn. The web page ends its own with
+            the talk toggle; the desk robot asks Kairos to.
     """
 
     model_config = ConfigDict(frozen=True)
 
     resume_session_id: uuid.UUID | None = None
+    turn_mode: TurnMode = TurnMode.PUSH_TO_TALK
 
 
 class SessionResponse(BaseModel):

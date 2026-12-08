@@ -627,6 +627,28 @@ every device token at once, rotate `JWT_SECRET` (this also signs every browser o
 API_HOST=0.0.0.0 CONTEXT_SOURCES=true make api
 ```
 
+### Kairos ends the robot's turns
+
+The robot opens sessions with `turn_mode: "auto"`. It only opens turns; Kairos closes
+them when you sound finished (Silero finds the pause, Smart Turn v3 judges it). A
+pause that sounds unfinished is held open up to `SMART_TURN_STOP_S`. The web page keeps
+its talk toggle.
+
+Cutting in: a new turn cancels a reply that is still being prepared, not only one being
+spoken. The robot opens turns over a reply with `wait_for_words`, so the reply carries
+on through a cough or its own echo and stops at your first real word.
+
+To time the end of a turn on your Mac (macOS `say` speaks the sample, no network):
+
+```bash
+cd api
+uv run python scripts/verify_auto_turn.py                                 # a finished question
+uv run python scripts/verify_auto_turn.py --text "So I was thinking that"  # an unfinished one
+```
+
+You should see the finished question end within a few hundred milliseconds of the
+speech, and the unfinished one held for about `SMART_TURN_STOP_S`.
+
 ## Pre-memory voice testing
 
 How to shake down everything that exists before the memory layer: the gate, the arms,

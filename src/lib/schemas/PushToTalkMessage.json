@@ -20,6 +20,11 @@
     },
     "state": {
       "$ref": "#/$defs/PushToTalkState"
+    },
+    "wait_for_words": {
+      "default": false,
+      "title": "Wait For Words",
+      "type": "boolean"
     }
   },
   "required": [

@@ -5,7 +5,8 @@ mic closes the answer is usually already in hand. Deepgram may emit several
 "final" transcripts for one utterance; this processor accumulates them and
 decides once — after the talk toggle closes and the same aggregation window
 the user aggregator uses — so the tape records one row per thing said, not one
-row per pause.
+row per pause. A turn reopened before it was answered is folded into the new
+one, so what the person said before and after the interruption is one turn.
 
 The chosen playbook reaches the model as a system-instruction delta, which
 leaves the conversation history untouched: each turn gets its own move without
@@ -15,6 +16,7 @@ rewriting what was already said.
 import asyncio
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from pipecat.frames.frames import (
@@ -36,7 +38,7 @@ from kairos.agent.prosody import SessionTimingTracker
 from kairos.agent.settings import AgentSettings, agent_settings
 from kairos.agent.signals import TurnRecorder
 from kairos.agent.text_similarity import normalize_words, word_similarity
-from kairos.agent.turn_gate import TurnSettledFrame
+from kairos.agent.turn_gate import TentativeTurnFrame, TurnSettledFrame
 from kairos.context.session import ContextSession, TurnContext
 from kairos.decision.orchestrator import (
     Decision,
@@ -97,6 +99,7 @@ class DecisionProcessor(FrameProcessor):
         llm: FrameProcessor | None = None,
         context: ContextSession | None = None,
         first_turn_index: int = 0,
+        heard: Callable[[str], Awaitable[bool]] | None = None,
         **kwargs,
     ) -> None:
         """Wire the decision layer into a session's pipeline.
@@ -124,6 +127,9 @@ class DecisionProcessor(FrameProcessor):
                 sources are on.
             first_turn_index: Index the first turn gets. Above zero when an
                 earlier conversation is being continued.
+            heard: Told what a tentative turn has transcribed so far; says
+                whether it is now a real turn (the gate's ``hear_words``).
+                Omitted, every turn is real from the start.
             **kwargs: Forwarded to :class:`FrameProcessor`.
 
         Raises:
@@ -151,6 +157,12 @@ class DecisionProcessor(FrameProcessor):
         self._finalize_task: asyncio.Task | None = None
         self._listening = False
         self._held_stop: tuple[Frame, FrameDirection] | None = None
+        self._committing = False
+        self._heard = heard
+        # A turn opened over a reply: its finals wait here until words confirm it.
+        self._tentative = False
+        self._tentative_from = 0
+        self._held_finals: list[tuple[Frame, FrameDirection]] = []
         # Set after a push_back turn so later turns can close the matter.
         self._challenge_rejected = False
 
@@ -170,34 +182,113 @@ class DecisionProcessor(FrameProcessor):
         """
         await super().process_frame(frame, direction)
 
+        if isinstance(frame, TentativeTurnFrame):
+            self._on_tentative(frame)
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, UserStartedSpeakingFrame):
             await self._on_turn_opened()
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, InterimTranscriptionFrame):
+            if self._tentative and await self._confirmed_by(frame.text):
+                await self._confirm_tentative()
             self._maybe_speculate(frame.text)
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, TranscriptionFrame):
             await self._on_final(frame)
+            if self._tentative and not await self._confirmed_by(self._tentative_text()):
+                self._held_finals.append((frame, direction))
+                return
+            await self._confirm_tentative()
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, UserStoppedSpeakingFrame):
+            # A drop arrives as its own frame first; reaching here, the turn counts.
+            await self._confirm_tentative()
             await self._hold_stop_until_settled(frame, direction)
             return
 
         await self.push_frame(frame, direction)
 
-    async def _on_turn_opened(self) -> None:
-        """Start a new listening window, settling any unfinished prior turn first.
+    def _on_tentative(self, frame: TentativeTurnFrame) -> None:
+        """Start holding a turn opened over a reply, or drop it if it heard nothing.
+
+        Args:
+            frame: The gate's notice.
+
+        Raises:
+            Exception: Never.
+        """
+        if frame.opened:
+            self._tentative = True
+            self._tentative_from = len(self._pending_parts)
+            self._held_finals = []
+            return
+        if self._tentative:
+            # Only the reply's echo or no words at all: none of it was the person.
+            del self._pending_parts[self._tentative_from :]
+            self._held_finals = []
+            self._tentative = False
+            logger.debug("tentative turn dropped; its finals never reach the model")
+
+    def _tentative_text(self) -> str:
+        """Join what the open tentative turn has transcribed.
+
+        Returns:
+            The tentative turn's finals so far.
+
+        Raises:
+            TypeError: If a pending part is not a string.
+        """
+        return " ".join(self._pending_parts[self._tentative_from :])
+
+    async def _confirmed_by(self, text: str) -> bool:
+        """Ask the gate whether this transcript makes the tentative turn real.
+
+        Args:
+            text: What the tentative turn has transcribed.
+
+        Returns:
+            ``True`` when the turn is real (the reply was cut off).
+
+        Raises:
+            kairos.repository.RepositoryError: If the barge-in signal cannot be
+                written.
+        """
+        return self._heard is None or await self._heard(text)
+
+    async def _confirm_tentative(self) -> None:
+        """Treat the open tentative turn as real and release its held finals.
 
         Raises:
             asyncio.CancelledError: If the pipeline is shutting down.
         """
-        if self._finalize_task is not None or self._pending_parts or self._held_stop is not None:
-            await self._cancel_finalize()
-            await self._settle_turn()
-            await self._release_held_stop()
+        if not self._tentative:
+            return
+        self._tentative = False
+        held = self._held_finals
+        self._held_finals = []
+        for frame, direction in held:
+            await self.push_frame(frame, direction)
+
+    async def _on_turn_opened(self) -> None:
+        """Start a new listening window, folding in a prior turn not yet answered.
+
+        The prior turn's stop never reaches the aggregator, so its words and
+        this turn's reach the model as one message. Once a settle is already
+        recording its turn it is left to finish; only its stop is withheld.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
+        task = self._finalize_task
+        self._finalize_task = None
+        self._held_stop = None
+        if task is not None and not self._committing:
+            await self.cancel_task(task)
+            logger.info("turn reopened before it was answered; folding it into this one")
         self._listening = True
         if self._context is not None:
             # Refreshed while the person speaks, so the read of the turn waits on nothing.
@@ -216,7 +307,7 @@ class DecisionProcessor(FrameProcessor):
         text = frame.text.strip()
         if text:
             self._pending_parts.append(text)
-        if self._held_stop is not None:
+        if self._held_stop is not None and not self._committing:
             # A late final arrived while the stop was held — wait again so it joins.
             held_frame, held_direction = self._held_stop
             await self._hold_stop_until_settled(held_frame, held_direction)
@@ -248,13 +339,12 @@ class DecisionProcessor(FrameProcessor):
         Raises:
             asyncio.CancelledError: When a newer turn cancels this settle.
         """
-        try:
-            await asyncio.sleep(delay_s)
-        except asyncio.CancelledError:
-            raise
-        self._finalize_task = None
+        await asyncio.sleep(delay_s)
         await self._settle_turn()
-        await self._release_held_stop()
+        if self._finalize_task is asyncio.current_task():
+            # Not reopened meanwhile: this settle still owns the held stop.
+            self._finalize_task = None
+            await self._release_held_stop()
 
     async def _release_held_stop(self) -> None:
         """Forward a held user-stopped frame, if one is waiting.
@@ -603,8 +693,9 @@ class DecisionProcessor(FrameProcessor):
             asyncio.CancelledError: If the pipeline is shutting down.
         """
         transcript = self._joined_transcript()
-        self._pending_parts = []
+        settled_parts = len(self._pending_parts)
         if not transcript:
+            self._pending_parts = []
             await self._cancel_speculation()
             logger.debug("closed turn had no transcript; nothing to decide")
             await self.push_frame(TurnSettledFrame(has_content=False), FrameDirection.UPSTREAM)
@@ -613,7 +704,28 @@ class DecisionProcessor(FrameProcessor):
         is_rephrase = self._is_rephrase(transcript)
         rephrase_rate = self._rephrase_rate(is_rephrase)
 
+        # Cancellable until here: a reopened turn keeps these parts and folds them in.
         decision = await self._resolve(transcript, rephrase_rate)
+        self._committing = True
+        try:
+            del self._pending_parts[:settled_parts]
+            await self._commit_turn(decision, transcript, is_rephrase)
+        finally:
+            self._committing = False
+
+    async def _commit_turn(
+        self, decision: Decision | None, transcript: str, is_rephrase: bool
+    ) -> None:
+        """Install and record a decided turn, then report it settled.
+
+        Args:
+            decision: The turn's decision, or ``None`` if the layer failed.
+            transcript: What was said.
+            is_rephrase: Whether it restated the previous turn.
+
+        Raises:
+            asyncio.CancelledError: If the pipeline is shutting down.
+        """
         timings = self._timing.prosody()
         self._timing.commit(timings)
 
@@ -747,6 +859,18 @@ class ResponseRecorder(FrameProcessor):
         self._recorder = recorder
         self._parts: list[str] = []
         self._capturing = False
+        self._last_reply = ""
+
+    def reply_so_far(self) -> str:
+        """Say what the current reply says so far, or the last one if none is running.
+
+        Returns:
+            The reply text; empty before the first reply.
+
+        Raises:
+            Exception: Never.
+        """
+        return "".join(self._parts) if self._capturing else self._last_reply
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         """Accumulate response text between the LLM's response boundaries.
@@ -765,7 +889,8 @@ class ResponseRecorder(FrameProcessor):
             self._capturing = True
         elif isinstance(frame, LLMFullResponseEndFrame):
             self._capturing = False
-            await self._recorder.attach_response("".join(self._parts).strip())
+            self._last_reply = "".join(self._parts).strip()
+            await self._recorder.attach_response(self._last_reply)
             self._parts = []
         elif self._capturing and isinstance(frame, TextFrame):
             self._parts.append(frame.text)

@@ -4,6 +4,8 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict
 
+from kairos.agent.messages import TurnMode
+
 
 class PriorTurn(BaseModel):
     """One earlier exchange of a conversation that is being continued.
@@ -33,6 +35,7 @@ class AgentSession(BaseModel):
             first. Empty for a new conversation.
         first_turn_index: Index the next turn gets, so a continued
             conversation's rows carry on from where it stopped.
+        turn_mode: Who ends the person's turn: the client, or Kairos.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -43,3 +46,4 @@ class AgentSession(BaseModel):
     token: str | None = None
     history: tuple[PriorTurn, ...] = ()
     first_turn_index: int = 0
+    turn_mode: TurnMode = TurnMode.PUSH_TO_TALK

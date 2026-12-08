@@ -1,5 +1,16 @@
 {
-  "description": "Ask for a room to talk in.\n\nCarries no identity: the caller is whoever their bearer token says they\nare, so a session can never be opened against someone else's account.\n\nAttributes:\n    resume_session_id: A past conversation of the caller's to continue.\n        Omitted, a new conversation starts.",
+  "$defs": {
+    "TurnMode": {
+      "description": "Who ends the person's turn.\n\n``push_to_talk``: the client does, with ``up`` (the web page's talk\ntoggle). ``auto``: Kairos does, when the person sounds finished (the desk\nrobot, which only opens turns).",
+      "enum": [
+        "push_to_talk",
+        "auto"
+      ],
+      "title": "TurnMode",
+      "type": "string"
+    }
+  },
+  "description": "Ask for a room to talk in.\n\nCarries no identity: the caller is whoever their bearer token says they\nare, so a session can never be opened against someone else's account.\n\nAttributes:\n    resume_session_id: A past conversation of the caller's to continue.\n        Omitted, a new conversation starts.\n    turn_mode: Who ends the person's turn. The web page ends its own with\n        the talk toggle; the desk robot asks Kairos to.",
   "properties": {
     "resume_session_id": {
       "anyOf": [
@@ -13,6 +24,10 @@
       ],
       "default": null,
       "title": "Resume Session Id"
+    },
+    "turn_mode": {
+      "$ref": "#/$defs/TurnMode",
+      "default": "push_to_talk"
     }
   },
   "title": "SessionRequest",

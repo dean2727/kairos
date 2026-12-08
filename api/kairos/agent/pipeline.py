@@ -1,9 +1,10 @@
 """The realtime voice pipeline for one session (N8, wired for N9).
 
 Daily transport in, Deepgram STT, the decision layer, OpenRouter, ElevenLabs,
-Daily transport out. Turn boundaries come from the client's talk toggle
-rather than VAD, so endpointing is deterministic and the decision layer is the
-only thing under test.
+Daily transport out. On the web page, turn boundaries come from the client's
+talk toggle rather than VAD, so endpointing is deterministic and the decision
+layer is the only thing under test. In ``auto`` sessions (the desk robot) the
+client opens turns and Smart Turn closes them.
 """
 
 import logging
@@ -27,10 +28,11 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 from pydantic import ValidationError
 
+from kairos.agent.auto_turn import AutoTurnEnder, load_turn_models
 from kairos.agent.decision_processor import DecisionProcessor, ResponseRecorder
 from kairos.agent.dev_tools import dev_tools
 from kairos.agent.lookups import LookupCoordinator, LookupWatcher
-from kairos.agent.messages import PushToTalkMessage, PushToTalkState
+from kairos.agent.messages import PushToTalkMessage, PushToTalkState, TurnMode
 from kairos.agent.notify import DailyStateNotifier
 from kairos.agent.prosody import SessionTimingTracker
 from kairos.agent.session import AgentSession, PriorTurn
@@ -260,13 +262,19 @@ async def run_session(
         if tools
         else None
     )
+    responses = ResponseRecorder(recorder=recorder)
     gate = TurnGate(
         timing=timing,
         events=recorder,
         notifier=DailyStateNotifier(transport),
         settings=agent,
         reply_pending=None if lookups is None else lookups.answer_pending,
+        reply_text=responses.reply_so_far,
     )
+    turn_enders: list[FrameProcessor] = []
+    if session.turn_mode is TurnMode.AUTO:
+        vad, turn_analyzer = await load_turn_models(agent)
+        turn_enders.append(AutoTurnEnder(gate=gate, vad=vad, turn_analyzer=turn_analyzer))
     llm = _build_llm(llm_settings)
     decision = DecisionProcessor(
         user_id=session.user_id,
@@ -282,8 +290,9 @@ async def run_session(
         llm=llm,
         context=workspace,
         first_turn_index=session.first_turn_index,
+        heard=gate.hear_words,
     )
-    after_llm: list[FrameProcessor] = [ResponseRecorder(recorder=recorder)]
+    after_llm: list[FrameProcessor] = [responses]
     prior = _prior_messages(session.history)
     if lookups is None:
         context = LLMContext(messages=prior)
@@ -299,6 +308,7 @@ async def run_session(
         [
             transport.input(),
             gate,
+            *turn_enders,
             build_stt_service(settings=agent, voice=keys),
             decision,
             user_aggregator,
@@ -340,7 +350,7 @@ async def run_session(
             logger.debug("ignoring unrecognized app message from %s: %r", sender, message)
             return
         if command.state is PushToTalkState.DOWN:
-            await gate.press()
+            await gate.press(wait_for_words=command.wait_for_words)
         else:
             await gate.release()
 

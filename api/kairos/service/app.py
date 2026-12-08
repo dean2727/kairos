@@ -227,7 +227,9 @@ def create_app(
                 503 if the room or agent could not be started.
         """
         try:
-            return await app.state.sessions.start(user.id, request.resume_session_id)
+            return await app.state.sessions.start(
+                user.id, request.resume_session_id, request.turn_mode
+            )
         except ConversationNotFoundError as exc:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="no such conversation"

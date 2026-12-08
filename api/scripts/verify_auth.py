@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 import jwt
 from fastapi.testclient import TestClient
 
+from kairos.agent.messages import TurnMode
 from kairos.logging_conf import setup_logging
 from kairos.models import User
 from kairos.service.auth import (
@@ -75,13 +76,14 @@ class _StubSessions:
     """A session manager that starts nothing and hands back a fixed room."""
 
     async def start(
-        self, user_id: uuid.UUID, resume_session_id: uuid.UUID | None
+        self, user_id: uuid.UUID, resume_session_id: uuid.UUID | None, turn_mode: TurnMode
     ) -> SessionResponse:
         """Pretend to start a conversation.
 
         Args:
             user_id: Who asked.
             resume_session_id: Conversation to continue, if any.
+            turn_mode: Who ends the person's turn.
 
         Returns:
             A placeholder room.
