@@ -84,7 +84,7 @@ async def _converse(mini: ReachyMini, stop_event: threading.Event, settings: Rob
     body.idle()
     ears.start()
     gaze.start()
-    logger.info("Kairos is listening for %r", settings.wake_phrase)
+    logger.info("Kairos is listening for %r", settings.wake_word)
     try:
         await controller.run(stop)
     finally:

@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# "Hey Jarvis" via openWakeWord's pretrained model: WAKE_ENGINE=openwakeword.
+# "Hey Jarvis" via openWakeWord's pretrained model: WAKE_WORD=hey_jarvis.
 openwakeword = ["openwakeword>=0.6.0"]
 
 [project.entry-points."reachy_mini_apps"]

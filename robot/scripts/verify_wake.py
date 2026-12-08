@@ -6,7 +6,7 @@ Usage:
 Clips are WAV files, 16-bit, any rate and channel count. Each positive clip
 should contain the wake word once; every hit in a negative clip is false.
 The engine and thresholds come from the same settings the app reads
-(``WAKE_ENGINE``, ``WAKE_SCORE``, ``WAKE_THRESHOLD``, ``OWW_THRESHOLD``...).
+(``WAKE_WORD``, ``WAKE_SCORE``, ``WAKE_THRESHOLD``, ``OWW_THRESHOLD``...).
 """
 
 import argparse

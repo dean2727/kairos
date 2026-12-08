@@ -1,8 +1,8 @@
 """The wake word, spotted on the robot.
 
-Two engines, chosen by ``WAKE_ENGINE``: sherpa-onnx spots a bare phrase
-("Jarvis") with a small open-vocabulary keyword model; openWakeWord uses its
-pretrained "hey jarvis" model. Both take 16 kHz mono float audio.
+``WAKE_WORD`` picks the engine. ``hey_jarvis`` uses openWakeWord's model trained
+on that phrase; any other word (default ``jarvis``) is spotted by sherpa-onnx's
+small open-vocabulary keyword model. Both take 16 kHz mono float audio.
 """
 
 import logging
@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 SAMPLE_RATE = 16000
 _SHERPA_FILES = ("encoder", "decoder", "joiner")
 _SHERPA_SUFFIX = "-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+# Wake words with a model trained on exactly that phrase; anything else goes to sherpa.
+OPENWAKEWORD_MODELS = frozenset({"hey_jarvis"})
 
 
 class WakeDetector(Protocol):
@@ -104,7 +106,7 @@ def fetch_sherpa_model(settings: RobotSettings) -> Path:
 
 
 class SherpaWake:
-    """Spots a bare phrase with sherpa-onnx's keyword spotter."""
+    """Spots any word or phrase with sherpa-onnx's keyword spotter."""
 
     def __init__(self, settings: RobotSettings) -> None:
         """Load the keyword model and the phrase. Blocking: call from a thread.
@@ -121,7 +123,7 @@ class SherpaWake:
         except ImportError as exc:
             raise WakeModelError(f"sherpa-onnx is not installed: {exc}") from exc
         model = fetch_sherpa_model(settings)
-        phrase = settings.wake_phrase.upper()
+        phrase = settings.wake_word.replace("_", " ").upper()
         try:
             pieces = sentencepiece.SentencePieceProcessor(model_file=str(model / "bpe.model"))
             tokens = " ".join(pieces.encode(phrase, out_type=str))
@@ -177,13 +179,13 @@ class SherpaWake:
 
 
 class OpenWakeWord:
-    """openWakeWord's pretrained model (by default "hey jarvis")."""
+    """openWakeWord's model trained on the wake word ("hey jarvis")."""
 
     def __init__(self, settings: RobotSettings) -> None:
         """Download (once) and load the model. Blocking: call from a thread.
 
         Args:
-            settings: Robot settings with ``OWW_MODEL`` and ``OWW_THRESHOLD``.
+            settings: Robot settings with ``WAKE_WORD`` and ``OWW_THRESHOLD``.
 
         Raises:
             WakeModelError: If openWakeWord is not installed or the model fails.
@@ -195,7 +197,7 @@ class OpenWakeWord:
             raise WakeModelError(
                 "openWakeWord is not installed; install kairos-reachy[openwakeword]"
             ) from exc
-        self._name = settings.oww_model
+        self._name = settings.wake_word
         self._threshold = settings.oww_threshold
         try:
             download_models([self._name])
@@ -238,7 +240,7 @@ class OpenWakeWord:
 
 
 def load_wake_detector(settings: RobotSettings) -> WakeDetector:
-    """Build the engine ``WAKE_ENGINE`` names. Blocking: call from a thread.
+    """Build the engine for ``WAKE_WORD``. Blocking: call from a thread.
 
     Args:
         settings: Robot settings.
@@ -249,6 +251,6 @@ def load_wake_detector(settings: RobotSettings) -> WakeDetector:
     Raises:
         WakeModelError: If the engine cannot be loaded.
     """
-    if settings.wake_engine == "openwakeword":
+    if settings.wake_word in OPENWAKEWORD_MODELS:
         return OpenWakeWord(settings)
     return SherpaWake(settings)

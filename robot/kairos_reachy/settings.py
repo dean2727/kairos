@@ -8,9 +8,8 @@ import logging
 import uuid
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from kairos_reachy.errors import RobotConfigError
@@ -31,14 +30,14 @@ class RobotSettings(BaseSettings):
             started on the web page). Unset, the saved one is used.
         thread_file: Where the one conversation id is remembered.
         model_dir: Where downloaded models are cached.
-        wake_engine: ``sherpa`` spots a bare phrase ("Jarvis"); ``openwakeword``
-            uses its pretrained "hey jarvis" model.
-        wake_phrase: What sherpa listens for, in capitals.
-        wake_score: sherpa's boost for the phrase; higher hears it more easily.
+        wake_word: What you say to wake Reachy, lower case with underscores.
+            ``hey_jarvis`` uses openWakeWord's model trained on that phrase;
+            any other word or phrase (default ``jarvis``) is spotted by
+            sherpa-onnx's keyword model.
+        wake_score: sherpa's boost for the word; higher hears it more easily.
         wake_threshold: sherpa's trigger threshold; lower hears it more easily.
         wake_model_url: Where sherpa's keyword model is downloaded from.
-        oww_model: openWakeWord's model name.
-        oww_threshold: openWakeWord's trigger score.
+        oww_threshold: openWakeWord's trigger score, for ``hey_jarvis``.
         wake_preroll_ms: Audio sent from just before the wake word fired, so
             the first word after it is not clipped.
         vad_start_threshold: Speech probability that starts speech.
@@ -81,8 +80,7 @@ class RobotSettings(BaseSettings):
     thread_file: Path = Field(CONFIG_DIR / "thread.json", validation_alias="THREAD_FILE")
     model_dir: Path = Field(Path.home() / ".cache" / "kairos-reachy", validation_alias="MODEL_DIR")
 
-    wake_engine: Literal["sherpa", "openwakeword"] = Field("sherpa", validation_alias="WAKE_ENGINE")
-    wake_phrase: str = Field("JARVIS", min_length=1, validation_alias="WAKE_PHRASE")
+    wake_word: str = Field("jarvis", min_length=1, validation_alias="WAKE_WORD")
     wake_score: float = Field(1.5, gt=0, validation_alias="WAKE_SCORE")
     wake_threshold: float = Field(0.2, gt=0, lt=1, validation_alias="WAKE_THRESHOLD")
     wake_model_url: str = Field(
@@ -90,7 +88,6 @@ class RobotSettings(BaseSettings):
         "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2",
         validation_alias="WAKE_MODEL_URL",
     )
-    oww_model: str = Field("hey_jarvis", validation_alias="OWW_MODEL")
     oww_threshold: float = Field(0.5, gt=0, lt=1, validation_alias="OWW_THRESHOLD")
     wake_preroll_ms: int = Field(200, ge=0, validation_alias="WAKE_PREROLL_MS")
 
@@ -119,6 +116,25 @@ class RobotSettings(BaseSettings):
     playback_drain_s: float = Field(0.4, gt=0, validation_alias="PLAYBACK_DRAIN_S")
     http_timeout_s: float = Field(15.0, gt=0, validation_alias="HTTP_TIMEOUT_S")
     log_level: str = Field("INFO", validation_alias="LOG_LEVEL")
+
+    @field_validator("wake_word")
+    @classmethod
+    def _normalize_wake_word(cls, value: str) -> str:
+        """Accept "Hey Jarvis" as well as ``hey_jarvis``.
+
+        Args:
+            value: The configured wake word.
+
+        Returns:
+            The word in lower case, with underscores between words.
+
+        Raises:
+            ValueError: If nothing is left once blanks are removed.
+        """
+        word = "_".join(value.lower().replace("_", " ").split())
+        if not word:
+            raise ValueError("WAKE_WORD is blank")
+        return word
 
 
 @lru_cache

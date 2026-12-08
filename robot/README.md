@@ -118,5 +118,5 @@ PYTHONPATH=. uv run --no-project --with numpy --with onnxruntime --with sherpa-o
 
 It prints a hit or miss per clip, then `positives: N/M heard` and `negatives: N false
 hits in M min`. Raise `WAKE_THRESHOLD` (or lower `WAKE_SCORE`) for fewer false hits,
-the reverse for more hits; or try `WAKE_ENGINE=openwakeword` ("Hey Jarvis") after
+the reverse for more hits; or switch to `WAKE_WORD=hey_jarvis` ("Hey Jarvis") after
 `uv pip install --python /venvs/apps_venv/bin/python "$HOME/kairos-robot[openwakeword]"`.
