@@ -5,9 +5,12 @@
 # (Python's site.py skips it). `cd api && cmd` one-liners also race direnv —
 # it only exports on the next prompt.
 
+# Loopback by default. The desk robot needs the Mac on the LAN: API_HOST=0.0.0.0 make api
+API_HOST ?= 127.0.0.1
+
 api:
 	cd api && PYTHONPATH=$$PWD LOG_LEVEL=DEBUG LOG_FILE=logs/kairos.log \
-		uv run uvicorn kairos.service.app:app --reload --reload-dir kairos --port 8000
+		uv run uvicorn kairos.service.app:app --reload --reload-dir kairos --host $(API_HOST) --port 8000
 
 web:
 	set -a && . ./.env && set +a && cd src && bun dev

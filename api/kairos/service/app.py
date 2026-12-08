@@ -24,6 +24,7 @@ from kairos.service.auth import (
     AccountNotAllowedError,
     CurrentUser,
     InvalidGoogleTokenError,
+    SessionOpener,
     auth_settings,
     sign_in_with_google,
 )
@@ -209,13 +210,13 @@ def create_app(
         return _auth_user(user)
 
     @app.post("/sessions", response_model=SessionResponse, status_code=status.HTTP_201_CREATED)
-    async def create_session(request: SessionRequest, user: CurrentUser) -> SessionResponse:
+    async def create_session(request: SessionRequest, user: SessionOpener) -> SessionResponse:
         """Start a conversation, or continue a past one, and return the room.
 
         Args:
             request: May name a past conversation to continue; identity comes
                 from the token.
-            user: The authenticated user.
+            user: The authenticated user, from a browser or device token.
 
         Returns:
             Room URL, meeting token, and session id.

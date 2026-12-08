@@ -602,6 +602,31 @@ uv run python scripts/reset_tape.py --keep-posteriors  # wipe turns, keep theta
 
 Or from the repo root: `make reset-tape` (same as `--yes`).
 
+## Reachy Mini (desk robot)
+
+Reachy talks to the Kairos running on your Mac, over the home Wi-Fi.
+
+### A token for the robot
+
+The robot signs in with a device token. It can open and continue conversations for
+one account, and every other route refuses it. Sign in on the web page once first, so
+the account exists, then on the Mac:
+
+```bash
+cd api && uv run python scripts/mint_device_token.py --email you@example.com
+```
+
+The token is the only line on stdout. It lasts `DEVICE_JWT_TTL_DAYS` (365). To revoke
+every device token at once, rotate `JWT_SECRET` (this also signs every browser out).
+
+### Serving the API on the LAN
+
+`make api` listens on `127.0.0.1` only. For the robot, listen on the LAN:
+
+```bash
+API_HOST=0.0.0.0 CONTEXT_SOURCES=true make api
+```
+
 ## Pre-memory voice testing
 
 How to shake down everything that exists before the memory layer: the gate, the arms,

@@ -64,6 +64,10 @@ class AuthSettings(BaseSettings):
         allowed_emails: The only Google accounts that may use this deployment.
             Empty admits any account Google lets through. Set it wherever a
             session can read private sources, such as the Mac's workspace.
+        device_jwt_ttl_days: How long a device token (the desk robot's) stays
+            valid. It can only open sessions, so it may outlive a browser token.
+        device_jwt_audience: ``aud`` claim that marks a token as a device
+            token. Browser-token checks pass no audience, so they refuse it.
     """
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
@@ -76,6 +80,10 @@ class AuthSettings(BaseSettings):
     jwt_algorithm: str = Field("HS256", validation_alias="JWT_ALGORITHM")
     jwt_issuer: str = Field("kairos", validation_alias="JWT_ISSUER")
     allowed_emails: list[str] = Field(default_factory=list, validation_alias="ALLOWED_EMAILS")
+    device_jwt_ttl_days: int = Field(365, gt=0, validation_alias="DEVICE_JWT_TTL_DAYS")
+    device_jwt_audience: str = Field(
+        "kairos-device-sessions", min_length=1, validation_alias="DEVICE_JWT_AUDIENCE"
+    )
 
 
 @lru_cache
@@ -218,6 +226,87 @@ def mint_session_token(user_id: uuid.UUID) -> tuple[str, int]:
     return token, int(expires_at.timestamp())
 
 
+def mint_device_token(user_id: uuid.UUID) -> tuple[str, int]:
+    """Sign a device token: one that may open sessions and do nothing else.
+
+    Args:
+        user_id: The user the device speaks for.
+
+    Returns:
+        The encoded token and its expiry as a Unix timestamp.
+
+    Raises:
+        ConfigError: If auth settings are missing.
+    """
+    settings = auth_settings()
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(days=settings.device_jwt_ttl_days)
+    token = jwt.encode(
+        {
+            "sub": str(user_id),
+            "iss": settings.jwt_issuer,
+            "aud": settings.device_jwt_audience,
+            "iat": int(now.timestamp()),
+            "exp": int(expires_at.timestamp()),
+        },
+        settings.jwt_secret.get_secret_value(),
+        algorithm=settings.jwt_algorithm,
+    )
+    return token, int(expires_at.timestamp())
+
+
+def read_device_token(token: str) -> uuid.UUID:
+    """Verify a device token and return who it speaks for.
+
+    Args:
+        token: The encoded device token.
+
+    Returns:
+        The user id from the ``sub`` claim.
+
+    Raises:
+        InvalidSessionTokenError: If the signature, issuer, audience, expiry,
+            or subject is bad (wraps ``jwt.PyJWTError`` and ``ValueError``).
+        ConfigError: If auth settings are missing.
+    """
+    settings = auth_settings()
+    try:
+        claims = jwt.decode(
+            token,
+            settings.jwt_secret.get_secret_value(),
+            algorithms=[settings.jwt_algorithm],
+            issuer=settings.jwt_issuer,
+            audience=settings.device_jwt_audience,
+            options={"require": ["sub", "exp", "iss", "aud"]},
+        )
+        return uuid.UUID(str(claims["sub"]))
+    except Exception as exc:
+        logger.exception("device token rejected")
+        raise InvalidSessionTokenError(f"device token rejected: {exc}") from exc
+
+
+def _is_device_token(token: str) -> bool:
+    """Say whether a token claims to be a device token, before verifying it.
+
+    Only picks which check to run; the chosen check still verifies everything.
+
+    Args:
+        token: The encoded token.
+
+    Returns:
+        ``True`` when the unverified claims carry an audience.
+
+    Raises:
+        Exception: Never; an unreadable token reads as a browser token, whose
+            check then refuses it.
+    """
+    try:
+        claims = jwt.decode(token, options={"verify_signature": False})
+    except jwt.PyJWTError:
+        return False
+    return "aud" in claims
+
+
 def read_session_token(token: str) -> uuid.UUID:
     """Verify a Kairos session token and return who it speaks for.
 
@@ -266,43 +355,37 @@ def account_allowed(email: str | None) -> bool:
     return not allowed or (email is not None and email.strip().lower() in allowed)
 
 
-async def current_user(
-    request: Request,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-) -> User:
-    """Resolve the signed-in user from the ``Authorization`` header.
+def _signed_out() -> HTTPException:
+    """Build the 401 every bad or missing credential gets.
 
-    This is the only place a request's identity is established; no endpoint
-    takes a user id from the caller, so one account cannot address another's
-    data.
+    Returns:
+        The exception to raise.
+
+    Raises:
+        Exception: Never.
+    """
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="sign-in required",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def _load_user(request: Request, user_id: uuid.UUID) -> User:
+    """Load the user a verified token names, and hold them to the allowlist.
 
     Args:
         request: The incoming request (carries the repository).
-        credentials: Parsed bearer credentials, if the header was present.
+        user_id: The verified subject.
 
     Returns:
-        The authenticated user.
+        The user.
 
     Raises:
-        HTTPException: 401 if the token is missing, invalid, or names a user
-            this deployment does not have; 403 if the account is not on the
-            allowlist; 503 if the repository is unavailable or failing.
+        HTTPException: 401 if this deployment has no such user; 403 if the
+            account is not on the allowlist; 503 if the repository is
+            unavailable or failing.
     """
-    if credentials is None or not credentials.credentials:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="sign-in required",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    try:
-        user_id = read_session_token(credentials.credentials)
-    except InvalidSessionTokenError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="sign-in required",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
-
     repo: Repository | None = getattr(request.app.state, "repo", None)
     if repo is None:
         raise HTTPException(
@@ -317,11 +400,7 @@ async def current_user(
         ) from exc
     if user is None:
         # Signed token for a deleted row: treat as signed out, not as 404.
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="sign-in required",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise _signed_out()
     if not account_allowed(user.email):
         # A token minted before the allowlist existed must not outlive it.
         raise HTTPException(
@@ -330,8 +409,74 @@ async def current_user(
     return user
 
 
+async def current_user(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> User:
+    """Resolve the signed-in user from the ``Authorization`` header.
+
+    This is the only place a request's identity is established; no endpoint
+    takes a user id from the caller, so one account cannot address another's
+    data. Device tokens are refused here: they carry an audience, and this
+    check accepts none.
+
+    Args:
+        request: The incoming request (carries the repository).
+        credentials: Parsed bearer credentials, if the header was present.
+
+    Returns:
+        The authenticated user.
+
+    Raises:
+        HTTPException: 401 if the token is missing, invalid, or names a user
+            this deployment does not have; 403 if the account is not on the
+            allowlist; 503 if the repository is unavailable or failing.
+    """
+    if credentials is None or not credentials.credentials:
+        raise _signed_out()
+    try:
+        user_id = read_session_token(credentials.credentials)
+    except InvalidSessionTokenError as exc:
+        raise _signed_out() from exc
+    return await _load_user(request, user_id)
+
+
+async def session_opener(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> User:
+    """Resolve who may open a session: a signed-in browser or a device.
+
+    Used by ``POST /sessions`` alone, so a device token reaches nothing else.
+
+    Args:
+        request: The incoming request (carries the repository).
+        credentials: Parsed bearer credentials, if the header was present.
+
+    Returns:
+        The authenticated user.
+
+    Raises:
+        HTTPException: 401 if the token is missing, invalid, or names a user
+            this deployment does not have; 403 if the account is not on the
+            allowlist; 503 if the repository is unavailable or failing.
+    """
+    if credentials is None or not credentials.credentials:
+        raise _signed_out()
+    token = credentials.credentials
+    read = read_device_token if _is_device_token(token) else read_session_token
+    try:
+        user_id = read(token)
+    except InvalidSessionTokenError as exc:
+        raise _signed_out() from exc
+    return await _load_user(request, user_id)
+
+
 CurrentUser = Annotated[User, Depends(current_user)]
 """Dependency alias: annotate an endpoint parameter to require a signed-in user."""
+
+SessionOpener = Annotated[User, Depends(session_opener)]
+"""Dependency alias for ``POST /sessions``: a signed-in user or their device."""
 
 
 async def sign_in_with_google(repo: Repository, credential: str) -> tuple[User, str, int]:

@@ -2,7 +2,8 @@
 
 Google's own verification is exercised only in the browser; what this checks is
 everything Kairos owns around it: the session token round-trips, a tampered or
-expired token is refused, and no data endpoint answers without one.
+expired token is refused, no data endpoint answers without one, and a device
+token opens sessions and nothing else.
 
     cd api && uv run python scripts/verify_auth.py
 """
@@ -21,9 +22,11 @@ from kairos.models import User
 from kairos.service.auth import (
     InvalidSessionTokenError,
     auth_settings,
+    mint_device_token,
     mint_session_token,
     read_session_token,
 )
+from kairos.service.schemas import SessionResponse
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +69,33 @@ class _StubRepo:
             Exception: Never.
         """
         return self._user if user_id == self._user.id else None
+
+
+class _StubSessions:
+    """A session manager that starts nothing and hands back a fixed room."""
+
+    async def start(
+        self, user_id: uuid.UUID, resume_session_id: uuid.UUID | None
+    ) -> SessionResponse:
+        """Pretend to start a conversation.
+
+        Args:
+            user_id: Who asked.
+            resume_session_id: Conversation to continue, if any.
+
+        Returns:
+            A placeholder room.
+
+        Raises:
+            Exception: Never.
+        """
+        return SessionResponse(
+            session_id=resume_session_id or uuid.uuid4(),
+            room_url="https://example.daily.co/stub",
+            token="stub",
+            bot_name="Kairos",
+            expires_at=2**31 - 1,
+        )
 
 
 def check_token_round_trip() -> None:
@@ -161,6 +191,32 @@ def check_routes_are_guarded() -> None:
 
         assert client.get("/health").status_code == 200, "/health should stay open"
         logger.info("/health stays open")
+
+        app.state.sessions = _StubSessions()
+        opened = client.post("/sessions", json={}, headers={"authorization": f"Bearer {token}"})
+        assert opened.status_code == 201, (
+            f"a browser token could not open a session ({opened.status_code})"
+        )
+        device, _ = mint_device_token(user.id)
+        device_header = {"authorization": f"Bearer {device}"}
+        opened = client.post("/sessions", json={}, headers=device_header)
+        assert opened.status_code == 201, (
+            f"a device token could not open a session ({opened.status_code})"
+        )
+        for method, path in _GUARDED:
+            if path == "/sessions":
+                continue
+            answer = client.request(method, path, json={}, headers=device_header)
+            assert answer.status_code == 401, (
+                f"{method} {path} answered {answer.status_code} for a device token"
+            )
+        logger.info("device token opens sessions and is refused on every other route")
+        try:
+            read_session_token(device)
+        except InvalidSessionTokenError:
+            logger.info("device token is not a browser token")
+        else:
+            raise AssertionError("a device token passed as a browser token")
 
 
 def main() -> int:
