@@ -669,6 +669,19 @@ The eval for the hold-or-answer choice (needs `OPENROUTER_API_KEY` and
 cd api && uv run braintrust eval evals/eval_hold_silence.py
 ```
 
+### The robot app
+
+The app itself lives in [`robot/`](robot/README.md): install steps, settings, what to
+expect, and tuning. It installs on the robot, not the Mac (reachy-mini does not build
+on macOS). To score the wake word on your own clips from the Mac:
+
+```bash
+cd robot
+PYTHONPATH=. uv run --no-project --with numpy --with onnxruntime --with sherpa-onnx \
+  --with sentencepiece --with pydantic-settings --with httpx \
+  python scripts/verify_wake.py --positives clips/jarvis --negatives clips/other
+```
+
 ## Pre-memory voice testing
 
 How to shake down everything that exists before the memory layer: the gate, the arms,
