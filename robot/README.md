@@ -76,8 +76,22 @@ it only while a turn is open (or while you talk over a reply). Camera frames nev
    ```
 
 The first start downloads the wake-word model (about 15 MB) to `MODEL_DIR` and the
-face model to the Hugging Face cache. To update, repeat steps 2, 3 (the install line
-only) and 5.
+face model to the Hugging Face cache.
+
+## Updating after a code change
+
+- **Robot code (`robot/`):** rsync again (step 2), then reinstall and restart on the robot.
+  `--reinstall-package` matters: uv otherwise sees the same version already installed
+  and keeps the old code.
+
+  ```bash
+  uv pip install --python /venvs/apps_venv/bin/python --reinstall-package kairos-reachy "$HOME/kairos-robot"
+  curl -X POST http://localhost:8000/api/apps/restart-current-app
+  ```
+
+- **Settings only (`~/.config/kairos-reachy/.env`):** no reinstall; just restart the app.
+- **API code on the Mac:** `make api` reloads on save; nothing to do on the robot. A new
+  `uv sync` or a changed `api/.env` needs `make api` restarted.
 
 ## What you should see
 
