@@ -117,6 +117,7 @@ class TurnController:
         self._closed_at = 0
         self._reply_played = False
         self._speaking = False
+        self._speech_at = -1
         self._shown_move: str | None = None
         self._expires_at: float | None = None
         self._connecting: asyncio.Task | None = None
@@ -445,7 +446,8 @@ class TurnController:
         self._phase = Phase.LISTENING
         await self._room.set_mic(True)
         self._ears.forward(self._room.send_audio, from_sample)
-        if expect_speech and not self._speaking:
+        # Speech already in the buffered audio counts: it can end before the room is ready.
+        if expect_speech and not self._speaking and self._speech_at < from_sample:
             self._arm("no_speech", self._settings.no_speech_timeout_s)
         self._arm("max_turn", self._settings.max_turn_s)
 
@@ -536,6 +538,8 @@ class TurnController:
         phase = self._phase
         if heard.kind in ("speech_started", "speech_ended"):
             self._speaking = heard.kind == "speech_started"
+            if self._speaking:
+                self._speech_at = heard.sample
         if heard.kind == "wake":
             self._last_activity = time.monotonic()
             if phase in (Phase.IDLE, Phase.FOLLOWUP):

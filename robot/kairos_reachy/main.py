@@ -80,6 +80,8 @@ async def _converse(mini: ReachyMini, stop_event: threading.Event, settings: Rob
     controller = TurnController(settings, events, keeper, room, ears, speaker, body, gaze)
 
     speaker.start()
+    # Run by hand, the robot may still be asleep with its motors limp.
+    mini.enable_motors()
     mini.enable_wobbling()
     body.idle()
     ears.start()

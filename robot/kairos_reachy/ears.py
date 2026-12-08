@@ -23,6 +23,7 @@ from kairos_reachy.wake import WakeDetector
 logger = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
+LEVEL_LOG_S = 5.0
 
 
 @dataclass(frozen=True)
@@ -232,6 +233,8 @@ class Ears:
         rate = self._media.get_input_audio_samplerate()
         logger.info("microphone: %s Hz, %s channels", rate, self._media.get_input_channels())
         wake_ok = True
+        # Loudest sample and speech score since the last debug line, for tuning.
+        peak, best, report_at = 0.0, 0.0, time.monotonic() + LEVEL_LOG_S
         while not self._stop.is_set():
             try:
                 raw = self._media.get_audio_sample()
@@ -257,6 +260,15 @@ class Ears:
             except Exception:
                 logger.exception("speech detection failed on a chunk")
                 continue
+            peak = max(peak, float(np.abs(audio).max(initial=0.0)))
+            best = max(best, update.probability)
+            if time.monotonic() >= report_at:
+                logger.debug(
+                    "mic: peak %.1f dBFS, best speech score %.2f",
+                    20 * np.log10(max(peak, 1e-6)),
+                    best,
+                )
+                peak, best, report_at = 0.0, 0.0, time.monotonic() + LEVEL_LOG_S
             if update.event is SpeechEvent.STARTED:
                 self._report("speech_started")
             elif update.event is SpeechEvent.ENDED:
