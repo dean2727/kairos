@@ -755,6 +755,10 @@ async def check_cutting_in() -> None:
             any(isinstance(f, TentativeTurnFrame) and f.opened for f in opened),
         )
         _check("the reply is not cut off by the sound alone", not interrupted(opened))
+        _check(
+            "a tentative turn is not reported as listening yet",
+            notifier.states[-1] is not TurnState.LISTENING,
+        )
         _check("silence does not confirm the turn", not await gate.hear_words(""))
         _check("the reply's own echo does not confirm it", not await gate.hear_words("the weather"))
         await gate.release()
@@ -776,6 +780,7 @@ async def check_cutting_in() -> None:
         _check("real words confirm the turn", await gate.hear_words("wait, I meant Tuesday"))
         await harness.settle(0.1)
         _check("and cut the reply off", interrupted(harness.drain()))
+        _check("the client is told its turn is real", notifier.states[-1] is TurnState.LISTENING)
         _check("that cut is written as a barge-in", DETECTOR_BARGE_IN in repo.detectors())
         _check("once confirmed, later words pass straight through", await gate.hear_words("the"))
 

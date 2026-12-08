@@ -12,7 +12,9 @@ while the reply is still being prepared cancels that reply too.
 
 A client that opens turns on any speech-like sound (the desk robot) can ask
 for a tentative turn instead: the reply carries on until words are heard, and
-a turn that closes with none (a cough) leaves it untouched.
+a turn that closes with none (a cough) leaves it untouched. Such a client is
+told "listening" only once its turn is real; any other state means the turn
+was dropped and the reply carries on.
 """
 
 import asyncio
@@ -308,7 +310,8 @@ class TurnGate(FrameProcessor):
         self._timing.open_turn()
         await self.push_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         await self.push_frame(UserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
-        await self._notifier.notify_state(TurnState.LISTENING)
+        if not self._tentative:
+            await self._notifier.notify_state(TurnState.LISTENING)
 
     async def _cut_reply(self) -> None:
         """Cancel the reply in progress, whether it is speaking or still coming.
@@ -377,6 +380,7 @@ class TurnGate(FrameProcessor):
         self._tentative = False
         logger.info("words heard over the reply; cutting it off")
         await self._cut_reply()
+        await self._notifier.notify_state(TurnState.LISTENING)
         return True
 
     async def release(self) -> None:
@@ -524,9 +528,10 @@ class TurnGate(FrameProcessor):
             self._interrupted = False
             self._reply_in_flight = more_coming
             if self._tentative:
-                # The client's turn is open, so it hears nothing until that turn closes.
                 # A reply that ended while they spoke makes what they say the next turn.
                 self._tentative = more_coming
+                if not more_coming:
+                    await self._notifier.notify_state(TurnState.LISTENING)
             elif more_coming and not self._mic_open:
                 # Only the acknowledgment ended; the looked-up answer is still on its way.
                 await self._notifier.notify_state(TurnState.RESPONDING)
