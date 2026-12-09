@@ -314,7 +314,12 @@ class TurnController:
         ok = False
         try:
             info = await self._keeper.open()
-            await self._room.join(info.room_url, info.token, self._settings.agent_join_timeout_s)
+            await self._room.join(
+                info.room_url,
+                info.token,
+                self._settings.agent_join_timeout_s,
+                self._settings.mic_warmup_s,
+            )
             self._expires_at = float(info.expires_at)
             ok = True
         except (KairosApiError, RoomError):
@@ -538,8 +543,7 @@ class TurnController:
         phase = self._phase
         if heard.kind in ("speech_started", "speech_ended"):
             self._speaking = heard.kind == "speech_started"
-            if self._speaking:
-                self._speech_at = heard.sample
+            self._speech_at = heard.sample
         if heard.kind == "wake":
             self._last_activity = time.monotonic()
             if phase in (Phase.IDLE, Phase.FOLLOWUP):

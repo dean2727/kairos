@@ -63,6 +63,9 @@ class RobotSettings(BaseSettings):
         no_speech_timeout_s: Close a turn nobody spoke in after this long.
         max_turn_s: Close any turn after this long, whatever Kairos thinks.
         agent_join_timeout_s: How long to wait for Kairos to join the room.
+        mic_warmup_s: After joining, the mic is switched on this long (writing
+            nothing) and off again: Daily drops audio written in the first
+            moments of a fresh mic track, which lost the first turn's words.
         rejoin_before_expiry_s: Rejoin this long before the room expires.
         busy_retry_s: How long to retry while the previous room is shutting.
         reconnect_backoff_s: After a failed join, how long before joining
@@ -110,6 +113,7 @@ class RobotSettings(BaseSettings):
     no_speech_timeout_s: float = Field(6.0, gt=0, validation_alias="NO_SPEECH_TIMEOUT_S")
     max_turn_s: float = Field(60.0, gt=0, validation_alias="MAX_TURN_S")
     agent_join_timeout_s: float = Field(20.0, gt=0, validation_alias="AGENT_JOIN_TIMEOUT_S")
+    mic_warmup_s: float = Field(1.5, ge=0, validation_alias="MIC_WARMUP_S")
     rejoin_before_expiry_s: float = Field(300.0, gt=0, validation_alias="REJOIN_BEFORE_EXPIRY_S")
     busy_retry_s: float = Field(10.0, gt=0, validation_alias="BUSY_RETRY_S")
     reconnect_backoff_s: float = Field(30.0, gt=0, validation_alias="RECONNECT_BACKOFF_S")

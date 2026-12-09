@@ -245,13 +245,16 @@ class KairosRoom:
         start(complete)
         return await done
 
-    async def join(self, room_url: str, token: str, agent_timeout_s: float) -> None:
-        """Join with the mic off, then wait for Kairos to be in the room.
+    async def join(
+        self, room_url: str, token: str, agent_timeout_s: float, mic_warmup_s: float
+    ) -> None:
+        """Join with the mic off, warm it up, and wait for Kairos to be in the room.
 
         Args:
             room_url: The Daily room.
             token: The meeting token Kairos issued.
             agent_timeout_s: How long to wait for Kairos to arrive.
+            mic_warmup_s: How long the mic is on (sending nothing) right after joining.
 
         Raises:
             RoomError: If joining fails or Kairos never arrives.
@@ -281,11 +284,35 @@ class KairosRoom:
             target=self._read_speaker, name="kairos-speaker", daemon=True
         )
         self._speaker_thread.start()
+        warmup = asyncio.create_task(self._warm_mic(mic_warmup_s))
         try:
             await asyncio.wait_for(self._agent_present.wait(), timeout=agent_timeout_s)
         except asyncio.TimeoutError as exc:  # not TimeoutError: the robot may run Python 3.10
             raise RoomError(f"Kairos did not join within {agent_timeout_s:.0f}s") from exc
+        finally:
+            await warmup
         logger.info("in the room with Kairos")
+
+    async def _warm_mic(self, seconds: float) -> None:
+        """Switch the mic on briefly and off again, writing nothing meanwhile.
+
+        Daily drops audio written in the first moments of a fresh mic track, so
+        without this the first turn after joining loses its opening words.
+
+        Args:
+            seconds: How long to leave it on.
+
+        Raises:
+            Exception: Never; a failure is logged and the first turn may lose words.
+        """
+        if seconds <= 0:
+            return
+        try:
+            await self.set_mic(True)
+            await asyncio.sleep(seconds)
+            await self.set_mic(False)
+        except RoomError:
+            logger.exception("warming up the mic failed")
 
     def _read_speaker(self) -> None:
         """Read Kairos's voice from the virtual speaker and pass on what is not silence.
