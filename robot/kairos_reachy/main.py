@@ -41,6 +41,10 @@ def _configure_logging(level: str) -> None:
     package.addHandler(handler)
     package.setLevel(level.upper())
     package.propagate = False
+    # The SDK's own warnings (a dropped audio buffer, a busy move) belong in the same log.
+    sdk = logging.getLogger("reachy_mini")
+    if not sdk.handlers:
+        sdk.addHandler(handler)
 
 
 async def _converse(mini: ReachyMini, stop_event: threading.Event, settings: RobotSettings) -> None:

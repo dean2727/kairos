@@ -6,7 +6,7 @@ import time
 
 import numpy as np
 
-from kairos_reachy.ears import SAMPLE_RATE
+from kairos_reachy.ears import LEVEL_LOG_S, SAMPLE_RATE
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,8 @@ class Speaker:
         self._discarding = False
         self._ends_at = 0.0
         self._rate = SAMPLE_RATE
+        self._peak = 0.0
+        self._report_at = 0.0
 
     def start(self) -> None:
         """Start the output stream.
@@ -77,6 +79,10 @@ class Speaker:
             audio = np.interp(
                 np.linspace(0, len(audio) - 1, count), np.arange(len(audio)), audio
             ).astype(np.float32)
+        self._peak = max(self._peak, float(np.abs(audio).max(initial=0.0)) * gain)
+        if now >= self._report_at:
+            logger.debug("speaker: peak %.1f dBFS", 20 * np.log10(max(self._peak, 1e-6)))
+            self._peak, self._report_at = 0.0, now + LEVEL_LOG_S
         try:
             self._media.push_audio_sample(audio * gain)
         except Exception:
