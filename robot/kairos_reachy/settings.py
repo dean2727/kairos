@@ -71,6 +71,8 @@ class RobotSettings(BaseSettings):
         reconnect_backoff_s: After a failed join, how long before joining
             again on presence alone (the wake word always tries at once).
         playback_drain_s: Quiet from the speaker that means the reply ended.
+        speaker_silence_dbfs: Room audio quieter than this counts as silence.
+            Daily's faint noise between replies sits near -76 dBFS.
         http_timeout_s: Timeout for calls to the Kairos API.
         log_level: Logging level for the app.
     """
@@ -118,6 +120,7 @@ class RobotSettings(BaseSettings):
     busy_retry_s: float = Field(10.0, gt=0, validation_alias="BUSY_RETRY_S")
     reconnect_backoff_s: float = Field(30.0, gt=0, validation_alias="RECONNECT_BACKOFF_S")
     playback_drain_s: float = Field(0.4, gt=0, validation_alias="PLAYBACK_DRAIN_S")
+    speaker_silence_dbfs: float = Field(-60.0, le=0, validation_alias="SPEAKER_SILENCE_DBFS")
     http_timeout_s: float = Field(15.0, gt=0, validation_alias="HTTP_TIMEOUT_S")
     log_level: str = Field("INFO", validation_alias="LOG_LEVEL")
 

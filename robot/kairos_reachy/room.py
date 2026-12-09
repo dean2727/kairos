@@ -143,6 +143,7 @@ class KairosRoom:
         on_state: Callable[[AgentState], None],
         on_agent_left: Callable[[], None],
         play: Callable[[np.ndarray], None],
+        silence_dbfs: float,
     ) -> None:
         """Prepare the devices; nothing is joined yet.
 
@@ -152,6 +153,7 @@ class KairosRoom:
             on_agent_left: Called on the loop when Kairos leaves the room.
             play: Called on the speaker thread with each chunk of Kairos's
                 voice (float32 mono, 16 kHz). Silence is not passed on.
+            silence_dbfs: Chunks whose peak is below this are silence.
 
         Raises:
             RoomError: If Daily cannot be initialized.
@@ -161,6 +163,7 @@ class KairosRoom:
         self._on_state = on_state
         self._on_agent_left = on_agent_left
         self._play = play
+        self._silence_peak = 32768 * 10 ** (silence_dbfs / 20)
         self._mic = Daily.create_microphone_device(
             _MIC_DEVICE, sample_rate=SAMPLE_RATE, channels=1, non_blocking=True
         )
@@ -329,7 +332,9 @@ class KairosRoom:
             if not frames:
                 continue
             pcm = np.frombuffer(frames, dtype=np.int16)
-            if not pcm.any():
+            # Once Kairos stops, Daily sends faint noise, never zeros.
+            # Playing it would keep the reply going forever.
+            if max(int(pcm.max()), -int(pcm.min())) < self._silence_peak:
                 continue
             self._play(pcm.astype(np.float32) / 32768.0)
 

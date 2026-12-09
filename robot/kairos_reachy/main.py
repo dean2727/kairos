@@ -75,6 +75,7 @@ async def _converse(mini: ReachyMini, stop_event: threading.Event, settings: Rob
         on_state=events.put_nowait,
         on_agent_left=lambda: events.put_nowait(AgentLeft()),
         play=speaker.play,
+        silence_dbfs=settings.speaker_silence_dbfs,
     )
     ears = Ears(mini.media, wake, speech, settings, loop, events.put_nowait)
     gaze = GazeDetector(mini.media, settings)
