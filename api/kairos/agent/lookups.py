@@ -138,6 +138,8 @@ class LookupCoordinator:
         self._landed: list[LandedResult] = []
         self._turn_index = 0
         self._turn_instruction: str | None = None
+        # One quick acknowledgment per turn: a turn that chains lookups said "one sec" for each.
+        self._acked_turn: int | None = None
 
     @property
     def turn_instruction(self) -> str | None:
@@ -289,6 +291,9 @@ class LookupCoordinator:
     async def _acknowledge(self, llm: LLMService, tool: VoiceTool) -> None:
         """Say that a lookup has started, so the wait is not silence.
 
+        A quick lookup is acknowledged once per turn; the lookups the model
+        chains after it in the same turn start silently.
+
         Args:
             llm: The model service; the line is spoken from its place in the pipeline.
             tool: The tool being called.
@@ -298,8 +303,10 @@ class LookupCoordinator:
         """
         quick = tool.speed is ToolSpeed.QUICK
         line = (self._settings.tool_ack_quick if quick else self._settings.tool_ack_slow).strip()
-        if not line:
+        if not line or (quick and self._acked_turn == self._turn_index):
             return
+        if quick:
+            self._acked_turn = self._turn_index
         # Kept out of the context for a quick call: its result must be the newest
         # message when the reply is generated, not a line Kairos said.
         await llm.push_frame(TTSSpeakFrame(line, append_to_context=not quick))
