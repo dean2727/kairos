@@ -74,6 +74,10 @@ class ContextSettings(BaseSettings):
         focus_active_minutes: Terminal output newer than this counts as activity.
         context_reader_tier: Run the context-conditioned interpretation tier.
             Off saves one reader call per turn.
+        chat_send: Offer the one tool that writes: continuing an Orca chat
+            with a message Dean has heard and agreed to.
+        chat_read_entries: Newest entries of a chat read to find its agent's
+            latest message; tool calls count as entries.
     """
 
     model_config = SettingsConfigDict(env_file=_ENV_FILES, extra="ignore")
@@ -138,6 +142,8 @@ class ContextSettings(BaseSettings):
     focus_ttl_s: float = Field(15.0, validation_alias="CONTEXT_FOCUS_TTL_S")
     focus_active_minutes: int = Field(30, validation_alias="CONTEXT_FOCUS_ACTIVE_MINUTES")
     context_reader_tier: bool = Field(True, validation_alias="CONTEXT_READER_TIER")
+    chat_send: bool = Field(False, validation_alias="CONTEXT_CHAT_SEND")
+    chat_read_entries: int = Field(20, ge=1, le=100, validation_alias="CONTEXT_CHAT_READ_ENTRIES")
 
 
 @lru_cache

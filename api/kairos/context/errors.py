@@ -15,3 +15,7 @@ class SourceUnavailableError(ContextError):
 
 class RegistryError(ContextError):
     """Raised when the project registry file is present but cannot be used."""
+
+
+class ChatSendError(ContextError):
+    """Raised when Orca refuses a message sent to a chat, or cannot confirm it was taken."""

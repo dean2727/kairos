@@ -13,8 +13,8 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
-from kairos.context.errors import SourceUnavailableError
-from kairos.context.runner import run_orca
+from kairos.context.errors import ChatSendError, SourceUnavailableError
+from kairos.context.runner import run_orca, send_chat_message
 from kairos.context.settings import ContextSettings
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,31 @@ class Screen:
     agent: str
     state: AgentState
     lines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class OrcaChat:
+    """One agent conversation Orca knows: an Orca chat, or an agent in a terminal."""
+
+    session_id: str
+    kind: str
+    agent: str
+    state: str
+    worktree: Path
+    workspace: str
+    title: str
+    last_message: str
+    updated_at: datetime | None
+
+    @property
+    def ref(self) -> str:
+        """The id Orca's agent commands take."""
+        return f"orca_session_id:{self.session_id}"
+
+    @property
+    def sendable(self) -> bool:
+        """Whether a message can be sent to it: Orca refuses terminal agents."""
+        return self.kind == "chat"
 
 
 def classify(lines: list[str]) -> tuple[str, AgentState]:
@@ -184,3 +209,93 @@ class OrcaSource:
         worded = [row for row in rows if any(char.isalnum() for char in row)]
         kept = worded[-self._settings.terminal_tail_lines :]
         return Screen(terminal=terminal, agent=agent, state=state, lines=tuple(kept))
+
+    async def chats(self) -> list[OrcaChat]:
+        """List the agent conversations Orca knows, most recently active first.
+
+        Returns:
+            Chats and terminal agents alike, each with its Orca session id.
+
+        Raises:
+            SourceUnavailableError: If Orca cannot be reached.
+        """
+        result = await self._json(("agent", "list"), [])
+        listed = [
+            OrcaChat(
+                session_id=item["orcaSessionId"],
+                kind=item.get("kind") or "",
+                agent=item.get("agent") or "",
+                state=item.get("state") or "",
+                worktree=Path((item.get("worktreeId") or "").rpartition("::")[2] or "/"),
+                workspace=item.get("workspace") or "",
+                title=item.get("title") or "",
+                last_message=item.get("lastAssistantMessage") or "",
+                updated_at=(
+                    datetime.fromtimestamp(int(item["updatedAt"]) / _MS_PER_S, tz=UTC)
+                    if item.get("updatedAt")
+                    else None
+                ),
+            )
+            for item in result.get("agents", [])
+            if item.get("orcaSessionId")
+        ]
+        epoch = datetime.fromtimestamp(0, tz=UTC)
+        return sorted(listed, key=lambda chat: chat.updated_at or epoch, reverse=True)
+
+    async def last_reply(self, chat: OrcaChat) -> str:
+        """Read the agent's newest message in a conversation, whole.
+
+        Args:
+            chat: The conversation to read.
+
+        Returns:
+            The newest assistant message, or empty when the entries read hold none.
+
+        Raises:
+            SourceUnavailableError: If Orca cannot be reached.
+        """
+        limit = str(self._settings.chat_read_entries)
+        result = await self._json(("agent", "read"), [chat.ref, "--limit", limit])
+        # Entries come oldest first; tool calls sit between messages.
+        replies = (
+            entry.get("text") or ""
+            for entry in reversed(result.get("entries", []))
+            if entry.get("kind") == "message" and entry.get("role") == "assistant"
+        )
+        return next((text.strip() for text in replies if text.strip()), "")
+
+    async def send(self, chat: OrcaChat, text: str) -> str:
+        """Send one message into a chat, as if Dean typed it.
+
+        Args:
+            chat: The chat to continue.
+            text: The message.
+
+        Returns:
+            Orca's request id for the send.
+
+        Raises:
+            ChatSendError: If Orca refuses the message or cannot confirm it.
+            kairos.context.errors.CommandRefusedError: If the chat id or the
+                message is not sendable.
+        """
+        try:
+            raw = await send_chat_message(
+                self._settings.orca_bin,
+                chat.ref,
+                text,
+                timeout_s=self._settings.command_timeout_s,
+            )
+        except SourceUnavailableError as exc:
+            logger.exception("orca agent send to %s gave no answer", chat.ref)
+            raise ChatSendError(f"Orca did not confirm the message ({exc})") from exc
+        try:
+            answer = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            logger.exception("orca agent send to %s answered in an unreadable form", chat.ref)
+            raise ChatSendError("Orca answered the send in a form Kairos cannot read") from exc
+        if not answer.get("ok"):
+            message = (answer.get("error") or {}).get("message") or "no reason given"
+            logger.error("orca refused a message to %s: %s", chat.ref, message)
+            raise ChatSendError(f"Orca refused the message: {message}")
+        return str(answer.get("id") or "")
