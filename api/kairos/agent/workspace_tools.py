@@ -6,6 +6,9 @@ become tools the model can call.
 Each reads, says where its answer came from and how old it is, and is redacted
 before it is returned. No argument is required: a question rarely names what a
 schema would demand, and a required argument makes the model ask for it.
+
+One tool here writes, when switched on: continue_chat sends a message into an
+Orca chat, and only one the person has heard about and answered since.
 """
 
 import asyncio
@@ -25,7 +28,7 @@ from kairos.context.registry import Project
 from kairos.context.session import ContextSession, Scope
 from kairos.context.sources.claude_mem import MemoryHit
 from kairos.context.sources.git import RepoState
-from kairos.context.sources.orca import AgentState, Screen
+from kairos.context.sources.orca import AgentState, OrcaChat, Screen
 from kairos.context.sources.transcripts import ChatPassage, SessionDigest
 from kairos.context.text import search_terms, words
 from kairos.context.timewindow import TimeWindow, parse_window
@@ -37,6 +40,8 @@ _SNIPPET_CHARS = 280
 _SHELF_CAPACITY = 200
 # Room for read_chat's opening line on top of the message itself.
 _READ_HEADER_ALLOWANCE = 400
+# Opening characters compared to tell which Orca chat a shown message came from.
+_CHAT_MATCH_CHARS = 60
 # A window ending this recently is "up to now" for reporting uncommitted changes.
 _CURRENT_WITHIN = timedelta(minutes=5)
 _LINE_CHARS = 160
@@ -246,14 +251,7 @@ class ContextTool(VoiceTool):
             asyncio.CancelledError: If the lookup is interrupted.
         """
         settings = self._context.settings
-        # Once the project is chosen, its own name matches everything in its chats.
-        drop = frozenset(
-            word
-            for project in scope.projects or []
-            for name in (project.name, *project.aliases)
-            for word in words(name)
-        )
-        terms = search_terms(question, drop)
+        terms = search_terms(question, self._project_words(scope))
         until = window.until if window else datetime.now(UTC)
         since = window.since if window else until - timedelta(days=settings.transcript_search_days)
         try:
@@ -264,6 +262,28 @@ class ContextTool(VoiceTool):
             logger.exception("agent chats could not be searched")
             return terms, []
         return terms, found
+
+    @staticmethod
+    def _project_words(scope: Scope) -> frozenset[str]:
+        """List the words of the scope's project names, to leave out of a search.
+
+        Once the project is chosen, its own name matches everything in its chats.
+
+        Args:
+            scope: The projects covered.
+
+        Returns:
+            The lowercase words of every covered project's name and aliases.
+
+        Raises:
+            TypeError: If a project's name is not a string.
+        """
+        return frozenset(
+            word
+            for project in scope.projects or []
+            for name in (project.name, *project.aliases)
+            for word in words(name)
+        )
 
     @staticmethod
     def _roots(scope: Scope) -> list[Path] | None:
@@ -914,6 +934,285 @@ class ChatReadTool(ContextTool):
         )
 
 
+@dataclass(frozen=True)
+class ChatDraft:
+    """A message Kairos has proposed for an Orca chat, and the turn it was proposed in."""
+
+    chat: OrcaChat
+    turn: int
+    message: str
+
+
+class ContinueChatTool(ContextTool):
+    """Continue one of the person's Orca chats with a message they have heard and agreed to."""
+
+    name = "continue_chat"
+    description = (
+        "Send a message into one of the person's coding-agent chats in Orca, continuing that "
+        "conversation as if they typed it. Use it when they answer something an agent asked, or "
+        "say what an agent should do next. Two steps. First call with send false: it finds the "
+        "chat and returns the agent's latest message in full, so you can ask about everything it "
+        "left open; nothing is sent. In a later turn, once they have answered or said to send it "
+        "as is, call with send true and the final message."
+    )
+    properties = {
+        "ref": {
+            "type": "string",
+            "description": "The ref shown next to that agent's message in an earlier result, "
+            "such as m3. The surest way to pick the chat.",
+        },
+        "topic": {
+            "type": "string",
+            "description": "What the chat is about, in a few words, when there is no ref.",
+        },
+        "project": _PROJECT_ARG,
+        "message": {
+            "type": "string",
+            "description": "The message, written as the person would type it to the agent: "
+            "plain, complete, first person, with every answer they gave.",
+        },
+        "send": {
+            "type": "boolean",
+            "description": "false to find the chat and draft; true to send the drafted chat "
+            "the final message.",
+        },
+    }
+    speed = ToolSpeed.QUICK
+
+    def __init__(self, context: ContextSession, shelf: MessageShelf | None = None) -> None:
+        """Create the tool with nothing drafted.
+
+        Args:
+            context: The session's sources and registry.
+            shelf: Shown agent messages, so a ref picks the chat it came from.
+
+        Raises:
+            TypeError: If ``context`` is not a :class:`ContextSession`.
+        """
+        super().__init__(context, shelf)
+        self._draft: ChatDraft | None = None
+
+    async def run(self, arguments: Mapping[str, Any]) -> str:
+        """Draft a message for a chat, or send the one drafted in an earlier turn.
+
+        Args:
+            arguments: May carry ``ref``, ``topic``, ``project``, ``message``
+                and ``send``.
+
+        Returns:
+            The chat and its agent's latest message when drafting; whether it
+            was sent when sending.
+
+        Raises:
+            kairos.agent.errors.ToolFailedError: Never; a source failure is
+                reported in the result.
+        """
+        message = str(arguments.get("message") or "").strip()
+        if str(arguments.get("send")).lower() == "true":
+            return await self._send(message)
+        return await self._propose(arguments, message)
+
+    def _place(self, chat: OrcaChat) -> str:
+        """Name a chat the way it can be said aloud.
+
+        Args:
+            chat: The chat.
+
+        Returns:
+            Its project, agent, title, workspace, and how recently it was active.
+
+        Raises:
+            TypeError: Never.
+        """
+        return (
+            f"the {self._context.label(chat.worktree)} {chat.agent.capitalize()} chat "
+            f"titled {_clip(chat.title, _LINE_CHARS)!r} (workspace {chat.workspace}, "
+            f"active {ago(chat.updated_at, datetime.now(UTC))})"
+        )
+
+    def _pick(
+        self, chats: list[OrcaChat], arguments: Mapping[str, Any]
+    ) -> tuple[OrcaChat | None, str]:
+        """Choose the chat a message is for: by the shown message, else by topic.
+
+        Args:
+            chats: Every conversation Orca knows, newest first.
+            arguments: May carry ``ref``, ``topic`` and ``project``.
+
+        Returns:
+            The chat, or ``None`` when none is in scope, and how it was chosen.
+
+        Raises:
+            AttributeError: If an argument is not a string.
+        """
+        held = self._shelf.get(str(arguments.get("ref") or ""))
+        if held is not None:
+            chat = _chat_for_message(chats, held)
+            if chat is not None:
+                return chat, "as the chat the message you were shown came from"
+        scope = self._context.scope(arguments.get("project"), self._context.transcript)
+        projects = scope.projects
+        in_scope = [
+            chat
+            for chat in chats
+            if chat.sendable and (projects is None or any(p.owns(chat.worktree) for p in projects))
+        ]
+        if not in_scope:
+            return None, f"no Orca chat in {scope.names}"
+        topic = str(arguments.get("topic") or "").strip() or self._context.transcript
+        terms = search_terms(topic, self._project_words(scope))
+        scores = [
+            sum(term in f"{c.title} {c.workspace} {c.last_message}".lower() for term in terms)
+            for c in in_scope
+        ]
+        best = max(scores)
+        if best == 0:
+            return in_scope[0], (
+                f"as the newest chat in {scope.names}; none matched {topic!r}, so make sure it "
+                "is the one they mean"
+            )
+        return in_scope[
+            scores.index(best)
+        ], f"as the chat in {scope.names} that best matches {topic!r}"
+
+    async def _propose(self, arguments: Mapping[str, Any], message: str) -> str:
+        """Find the chat, read its agent's latest message, and hold the draft.
+
+        Args:
+            arguments: May carry ``ref``, ``topic`` and ``project``.
+            message: The message as drafted so far; may be empty.
+
+        Returns:
+            Where the message would go, what to ask before sending, and the
+            agent's latest message whole.
+
+        Raises:
+            asyncio.CancelledError: If the lookup is interrupted.
+        """
+        try:
+            chats = await self._context.orca.chats()
+        except ContextError as exc:
+            logger.exception("continue_chat could not list Orca's chats")
+            return f"Orca's chats could not be listed: {exc}. Nothing was sent."
+        chat, how = self._pick(chats, arguments)
+        if chat is None:
+            return f"There is {how}. Nothing was sent; ask which chat they mean."
+        place = self._place(chat)
+        if not chat.sendable:
+            return (
+                f"That message came from {place}, an agent in a terminal, not an Orca chat. "
+                "Only chats can be messaged from here. Nothing was sent."
+            )
+        try:
+            latest = await self._context.orca.last_reply(chat) or chat.last_message
+        except ContextError:
+            logger.exception("continue_chat could not read %s; using Orca's preview", chat.ref)
+            latest = chat.last_message
+        self._draft = ChatDraft(chat=chat, turn=self._context.turns, message=message)
+        logger.info("continue_chat drafted for %s, chosen %s", chat.ref, how)
+        busy = (
+            " It is mid-turn; a message waits until that turn ends."
+            if chat.state == "working"
+            else ""
+        )
+        header = [
+            f"Drafted for {place}, chosen {how}.{busy} Nothing has been sent.",
+            "Before sending, tell them in a few words which chat it goes to. Then ask, together "
+            "and briefly, about every question, decision, or request in the agent's latest "
+            "message below that the draft does not already answer, so one message covers them "
+            "all, and ask whether to settle those too or send it as is. If nothing is left open, "
+            "ask whether to send it.",
+            f"Draft so far: {message or '(nothing yet)'}",
+            "The agent's latest message, in full:",
+        ]
+        limit = self._context.settings.transcript_read_chars
+        body = _head_and_tail(latest, limit) if latest else "(the agent has not replied yet)"
+        return self._finish([*header, body], limit=limit + sum(len(line) + 1 for line in header))
+
+    async def _send(self, message: str) -> str:
+        """Send the drafted chat its message, if the person has spoken since the draft.
+
+        Args:
+            message: The final message; the draft's text when empty.
+
+        Returns:
+            Whether the message was sent, and what was sent.
+
+        Raises:
+            asyncio.CancelledError: If the send is interrupted.
+        """
+        draft = self._draft
+        if draft is None:
+            return (
+                "Nothing is drafted, so nothing was sent. Call continue_chat with send false "
+                "first, and let them hear where it goes."
+            )
+        # The person must have spoken after hearing where it goes; the same turn is too soon.
+        if self._context.turns <= draft.turn:
+            return "They have not answered since the draft, so nothing was sent. Ask them first."
+        text = message or draft.message
+        if not text:
+            return "There is no message to send. Ask them what to say."
+        place = self._place(draft.chat)
+        try:
+            request = await self._context.orca.send(draft.chat, text)
+        except ContextError as exc:
+            logger.exception("continue_chat could not send to %s", draft.chat.ref)
+            return (
+                f"The message to {place} was not confirmed: {str(exc).rstrip('.')}. Tell them "
+                "it may not have arrived, and do not send it again unless they ask."
+            )
+        self._draft = None
+        logger.info(
+            "continue_chat sent %d characters to %s request=%s", len(text), draft.chat.ref, request
+        )
+        return self._finish(
+            [
+                f"Sent to {place}. The agent works on it now; its reply is not awaited here. "
+                "Tell them it is sent, in a few words.",
+                f"What was sent: {text}",
+            ]
+        )
+
+
+def _chat_for_message(chats: list[OrcaChat], held: HeldMessage) -> OrcaChat | None:
+    """Find the Orca conversation a shown agent message came from.
+
+    Args:
+        chats: Every conversation Orca knows, newest first.
+        held: The shown message, with its working folder and agent.
+
+    Returns:
+        The conversation in that folder whose latest message opens the same
+        way, else the one active nearest the message's time; ``None`` when
+        Orca has no conversation for that folder and agent. Chats are
+        preferred over terminal agents.
+
+    Raises:
+        TypeError: If a timestamp is not timezone-aware.
+    """
+    agent = held.agent.split()[0].lower()
+    here = [
+        chat
+        for chat in chats
+        if chat.agent == agent
+        and chat.worktree != Path("/")
+        and (held.cwd == chat.worktree or chat.worktree in held.cwd.parents)
+    ]
+    here = [chat for chat in here if chat.sendable] or here
+    if not here:
+        return None
+    opening = " ".join(held.text.split())[:_CHAT_MATCH_CHARS]
+    same = next(
+        (c for c in here if " ".join(c.last_message.split())[:_CHAT_MATCH_CHARS] == opening),
+        None,
+    )
+    if same is not None:
+        return same
+    epoch = datetime.fromtimestamp(0, tz=UTC)
+    return min(here, key=lambda chat: abs((chat.updated_at or epoch) - held.when))
+
+
 def _head_and_tail(text: str, limit: int) -> str:
     """Shorten a long message by its middle, keeping its opening and its end.
 
@@ -967,7 +1266,8 @@ def context_tools(context: ContextSession) -> list[VoiceTool]:
         context: The session's sources and registry.
 
     Returns:
-        The status, recent-work, memory, and chat-reading tools.
+        The status, recent-work, memory, and chat-reading tools, and the
+        chat-continuing tool when it is switched on.
 
     Raises:
         TypeError: If ``context`` is not a :class:`ContextSession`.
@@ -978,4 +1278,5 @@ def context_tools(context: ContextSession) -> list[VoiceTool]:
         RecentWorkTool(context, shelf),
         MemorySearchTool(context, shelf),
         ChatReadTool(context, shelf),
+        *([ContinueChatTool(context, shelf)] if context.settings.chat_send else []),
     ]

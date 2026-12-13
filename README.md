@@ -343,10 +343,11 @@ takes the ref back and returns that exact message whole, so a follow-up such as 
 on that list?" is answered from the agent's own words rather than a guess.
 
 Read-only is enforced in one place, [runner.py](api/kairos/context/runner.py): only
-`orca terminal list`, `orca terminal read`, `orca worktree list`, `git log` and
-`git status` can be run, with arguments of fixed shapes. `orca terminal send`, a `git`
-write, or an unlisted flag is refused before any process starts. Claude Mem's database
-is opened read-only.
+`orca terminal list`, `orca terminal read`, `orca worktree list`, `orca agent list`,
+`orca agent read`, `git log` and `git status` can be run, with arguments of fixed shapes.
+`orca terminal send`, a `git` write, or an unlisted flag is refused before any process
+starts. Claude Mem's database is opened read-only. The one write, `orca agent send` for
+continuing a chat (below), has its own function there and is off unless you turn it on.
 
 The sources only exist on the Mac, so this stays off on Railway.
 
@@ -370,6 +371,36 @@ Things to say, with the web client running (`make web`):
    agent last reported about it in its chat, with how long ago, in two or three sentences.
 5. Then "what's left for me to do?" Kairos reads that report whole and gives you its
    list. It says it can't see something rather than filling the gap.
+
+### Continuing an agent's chat
+
+With `CONTEXT_CHAT_SEND=true` as well, Kairos can answer an Orca chat for you. When you
+reply to something an agent asked, Kairos finds that chat, reads the agent's latest
+message whole, tells you which chat it will go to, and asks you about everything else
+that message is still waiting on, so the agent gets it all in one turn. Answer them, or
+say "just send it". The message goes through `orca agent send` as if you typed it; a busy
+chat queues it behind its current turn.
+
+Kairos cannot send in the same turn it drafts: you must have spoken after hearing where
+the message goes. Only Orca chats can be messaged, not agents in a plain terminal.
+
+```bash
+CONTEXT_SOURCES=true CONTEXT_CHAT_SEND=true make api
+```
+
+```bash
+grep 'continue_chat\|orca refused' api/logs/kairos.log | tail -20
+```
+
+Things to say:
+
+1. "What did Claude do today on CareKind cry detection?" You hear the report and the
+   decisions it left for you.
+2. "Tell it the consent wording should say audio is processed in the cloud." You hear
+   which chat it goes to, then the other open decisions, and "settle those too, or send
+   it as is?"
+3. Answer them, or say "just send it". You hear it was sent, and the message appears in
+   that chat in Orca, with the agent starting on it.
 
 ### Knowing which project you mean (plan 003, G3)
 

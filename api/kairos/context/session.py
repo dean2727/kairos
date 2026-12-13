@@ -72,6 +72,8 @@ class ContextSession:
         self.transcripts = TranscriptSource(settings)
         self.memory = ClaudeMemSource(settings)
         self.transcript = ""
+        # Settled turns so far; a chat message drafted in one turn is sent in a later one.
+        self.turns = 0
         self._resolver = ProjectResolver(registry, settings)
         self._focus = FocusSnapshot()
         self._refresh: asyncio.Task | None = None
@@ -215,6 +217,7 @@ class ContextSession:
             ValueError: Never; the present is always timezone-aware here.
         """
         self.transcript = transcript
+        self.turns += 1
         resolution = self._resolver.resolve(
             transcript, now=datetime.now().astimezone(), carry=None, activity={}
         )
