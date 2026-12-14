@@ -1,11 +1,16 @@
-"""Check that Kairos ends a robot turn when the speech sounds finished.
+"""Check that Kairos ends a turn when the speech sounds finished, and can open one.
 
 Speaks a question with macOS ``say``, plays it through the end-of-turn
 processor at real-time pace, then silence, and reports how long after the
-speech ended the turn was closed. Needs macOS (for ``say``) and no network.
+speech ended the turn was closed. With ``--open-mic`` the turn starts closed
+and silence comes first, as on a hands-free web page: the check is then that
+speech opens the turn, that nothing reached the transcriber before it, and
+that the audio sent on starts before the first word. Needs macOS (for ``say``)
+and no network.
 
     cd api && uv run python scripts/verify_auto_turn.py
     cd api && uv run python scripts/verify_auto_turn.py --text "So I was thinking that"
+    cd api && uv run python scripts/verify_auto_turn.py --open-mic
 """
 
 import argparse
@@ -20,6 +25,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
+from pipecat.frames.frames import InputAudioRawFrame
 
 from kairos.agent.auto_turn import AutoTurnEnder, load_turn_models
 from kairos.agent.settings import agent_settings
@@ -39,16 +45,39 @@ class AutoTurnCheckError(Exception):
 
 
 class _StubGate:
-    """Stands in for the turn gate: an open turn that records when it is closed."""
+    """Stands in for the turn gate: records when the turn is opened and closed."""
 
-    def __init__(self) -> None:
-        """Open the turn.
+    def __init__(self, *, mic_open: bool) -> None:
+        """Start with the turn open or closed.
+
+        Args:
+            mic_open: Whether a turn is already open (the robot opened it).
+
+        Raises:
+            Exception: Never.
+        """
+        self.mic_open = mic_open
+        self.opened_at: float | None = None
+        self.closed_at: float | None = None
+
+    async def press(self, *, wait_for_words: bool = False) -> None:
+        """Open the turn and note when.
+
+        Args:
+            wait_for_words: Unused; present to match the gate.
 
         Raises:
             Exception: Never.
         """
         self.mic_open = True
-        self.closed_at: float | None = None
+        self.opened_at = time.monotonic()
+
+    async def note_speech(self) -> None:
+        """Accept the notice that speech started.
+
+        Raises:
+            Exception: Never.
+        """
 
     async def release(self) -> None:
         """Close the turn and note when.
@@ -75,6 +104,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Time the end of a spoken turn.")
     parser.add_argument("--text", default="What time is my meeting with Sam tomorrow?")
     parser.add_argument("--silence-s", type=float, default=5.0, help="silence after the speech")
+    parser.add_argument(
+        "--open-mic",
+        action="store_true",
+        help="start with no turn open and silence first, so speech has to open the turn",
+    )
+    parser.add_argument("--lead-s", type=float, default=1.5, help="silence before the speech")
     return parser.parse_args(argv)
 
 
@@ -129,25 +164,57 @@ async def main(argv: Sequence[str] | None = None) -> int:
         logger.exception("could not set up the check")
         return 1
 
-    gate = _StubGate()
-    ender = AutoTurnEnder(gate=gate, vad=vad, turn_analyzer=turn)
+    gate = _StubGate(mic_open=not args.open_mic)
+    ender = AutoTurnEnder(
+        gate=gate,
+        vad=vad,
+        turn_analyzer=turn,
+        opens_turns=args.open_mic,
+        preroll_ms=settings.open_mic_preroll_ms,
+    )
     chunk = _RATE * _CHUNK_MS // 1000 * _BYTES_PER_SAMPLE
-    audio = speech + bytes(int(args.silence_s * _RATE) * _BYTES_PER_SAMPLE)
+    lead = bytes(int(args.lead_s * _RATE) * _BYTES_PER_SAMPLE) if args.open_mic else b""
+    audio = lead + speech + bytes(int(args.silence_s * _RATE) * _BYTES_PER_SAMPLE)
     # Only the frame-handling step is exercised, so the processor is never linked.
     vad.set_sample_rate(_RATE)
     turn.set_sample_rate(_RATE)
+    # Pre-roll is pushed by the processor itself; unlinked, it is counted here instead.
+    sent_early: list[InputAudioRawFrame] = []
+
+    async def keep(frame: InputAudioRawFrame, *_: object) -> None:
+        sent_early.append(frame)
+
+    ender.push_frame = keep
+    before_turn = 0
+    first_sent_s: float | None = None
+    speech_start: float | None = None
     speech_end: float | None = None
     started = time.monotonic()
     for offset in range(0, len(audio), chunk):
-        if offset >= len(speech) and speech_end is None:
+        if offset >= len(lead) and speech_start is None:
+            speech_start = time.monotonic()
+        if offset >= len(lead) + len(speech) and speech_end is None:
             speech_end = time.monotonic()
-        await ender._listen(audio[offset : offset + chunk])
+        frame = InputAudioRawFrame(
+            audio=audio[offset : offset + chunk], sample_rate=_RATE, num_channels=1
+        )
+        was_open = gate.mic_open
+        if await ender._hear(frame):
+            before_turn += int(not was_open and gate.opened_at is None)
+            if first_sent_s is None:
+                held_s = sum(len(early.audio) for early in sent_early) / (_RATE * _BYTES_PER_SAMPLE)
+                first_sent_s = offset / (_RATE * _BYTES_PER_SAMPLE) - held_s
         if gate.closed_at is not None:
             break
         # Real-time pace, so the models see audio as fast as a person makes it.
         target = started + (offset + chunk) / (_RATE * _BYTES_PER_SAMPLE)
         await asyncio.sleep(max(0.0, target - time.monotonic()))
 
+    if args.open_mic and not _opened_well(gate, args.lead_s, speech_start, first_sent_s):
+        return 1
+    if before_turn:
+        logger.error("%d chunks reached the transcriber before any turn was open", before_turn)
+        return 1
     if gate.closed_at is None or speech_end is None:
         logger.error(
             "the turn never ended within %.1fs of silence (SMART_TURN_STOP_S=%.1f)",
@@ -162,6 +229,38 @@ async def main(argv: Sequence[str] | None = None) -> int:
         settings.smart_turn_stop_s,
     )
     return 0
+
+
+def _opened_well(
+    gate: _StubGate, lead_s: float, speech_start: float | None, first_sent_s: float | None
+) -> bool:
+    """Judge whether speech on an open mic opened the turn without losing its start.
+
+    Args:
+        gate: The stub gate, holding when the turn was opened.
+        lead_s: How much silence came before the speech.
+        speech_start: When the speech began playing.
+        first_sent_s: Position in the audio of the first chunk sent on.
+
+    Returns:
+        ``True`` when the turn opened and the audio sent on starts at or
+        before the first word.
+
+    Raises:
+        Exception: Never.
+    """
+    if gate.opened_at is None or speech_start is None or first_sent_s is None:
+        logger.error("speech never opened the turn")
+        return False
+    logger.info(
+        "turn opened %.0fms after the speech began; audio sent on from %.0fms before it",
+        (gate.opened_at - speech_start) * 1000,
+        (lead_s - first_sent_s) * 1000,
+    )
+    if first_sent_s > lead_s:
+        logger.error("the first %.0fms of speech was not sent on", (first_sent_s - lead_s) * 1000)
+        return False
+    return True
 
 
 if __name__ == "__main__":

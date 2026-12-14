@@ -83,6 +83,12 @@ class AgentSettings(BaseSettings):
             Smart Turn listens to (its model's window).
         hold_silence_max_s: When Kairos chooses to hold silence, how long it
             waits for the person to go on before it answers anyway.
+        open_mic_preroll_ms: In ``open_mic`` sessions, how much audio from
+            just before speech was detected is sent on with the turn, so its
+            first word is transcribed whole.
+        open_mic_auto_mute_s: In ``open_mic`` sessions, seconds with nothing
+            said after which the client mutes its own microphone. Zero means
+            never.
         hold_prompt_phrases: What someone says when a hold went on too long
             ("hello?"). Heard as the whole of what follows a hold, it counts
             against holding.
@@ -131,6 +137,9 @@ class AgentSettings(BaseSettings):
         8.0, gt=0, validation_alias="SMART_TURN_MAX_DURATION_S"
     )
     hold_silence_max_s: float = Field(6.0, gt=0, validation_alias="HOLD_SILENCE_MAX_S")
+    # The detector confirms speech after about 0.2 s; the desk robot sends the same 0.5 s.
+    open_mic_preroll_ms: int = Field(500, ge=0, validation_alias="OPEN_MIC_PREROLL_MS")
+    open_mic_auto_mute_s: int = Field(180, ge=0, validation_alias="OPEN_MIC_AUTO_MUTE_S")
     hold_prompt_phrases: list[str] = Field(
         default_factory=lambda: [
             "hello",

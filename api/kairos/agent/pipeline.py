@@ -2,9 +2,10 @@
 
 Daily transport in, Deepgram STT, the decision layer, OpenRouter, ElevenLabs,
 Daily transport out. On the web page, turn boundaries come from the client's
-talk toggle rather than VAD, so endpointing is deterministic and the decision
-layer is the only thing under test. In ``auto`` sessions (the desk robot) the
-client opens turns and Smart Turn closes them.
+talk toggle when push-to-talk is on, so endpointing is deterministic. In
+``auto`` sessions (the desk robot) the client opens turns and Smart Turn closes
+them. In ``open_mic`` sessions (the web page, hands-free) the microphone stays
+on and Kairos opens the turn too, when it hears speech.
 """
 
 import logging
@@ -272,9 +273,18 @@ async def run_session(
         reply_text=responses.reply_so_far,
     )
     turn_enders: list[FrameProcessor] = []
-    if session.turn_mode is TurnMode.AUTO:
+    kairos_ends_turns = session.turn_mode is not TurnMode.PUSH_TO_TALK
+    if kairos_ends_turns:
         vad, turn_analyzer = await load_turn_models(agent)
-        turn_enders.append(AutoTurnEnder(gate=gate, vad=vad, turn_analyzer=turn_analyzer))
+        turn_enders.append(
+            AutoTurnEnder(
+                gate=gate,
+                vad=vad,
+                turn_analyzer=turn_analyzer,
+                opens_turns=session.turn_mode is TurnMode.OPEN_MIC,
+                preroll_ms=agent.open_mic_preroll_ms,
+            )
+        )
     llm = _build_llm(llm_settings)
     decision = DecisionProcessor(
         user_id=session.user_id,
@@ -291,7 +301,7 @@ async def run_session(
         context=workspace,
         first_turn_index=session.first_turn_index,
         heard=gate.hear_words,
-        can_hold_silence=session.turn_mode is TurnMode.AUTO,
+        can_hold_silence=kairos_ends_turns,
     )
     after_llm: list[FrameProcessor] = [responses]
     prior = _prior_messages(session.history)
@@ -336,6 +346,9 @@ async def run_session(
     @transport.event_handler("on_app_message")
     async def on_app_message(_transport: DailyTransport, message: Any, sender: str) -> None:
         """Move the turn boundary when the client's talk toggle changes state.
+
+        A hands-free page sends only ``up``, when it mutes, so a turn left
+        open at that moment is closed instead of waiting on audio that stopped.
 
         Args:
             _transport: The transport that received the message.

@@ -1,5 +1,5 @@
 {
-  "description": "Everything the browser needs to join the conversation.\n\nAttributes:\n    session_id: Conversation id; every trace row from this call carries it.\n    room_url: Daily room to join.\n    token: Meeting token for the caller's own participant.\n    bot_name: Display name the agent joins under.\n    expires_at: Unix timestamp after which the room stops accepting joins.",
+  "description": "Everything the browser needs to join the conversation.\n\nAttributes:\n    session_id: Conversation id; every trace row from this call carries it.\n    room_url: Daily room to join.\n    token: Meeting token for the caller's own participant.\n    bot_name: Display name the agent joins under.\n    expires_at: Unix timestamp after which the room stops accepting joins.\n    auto_mute_after_s: For a client that leaves its microphone on: seconds\n        with nothing said after which it should mute itself. Zero means\n        never.",
   "properties": {
     "session_id": {
       "format": "uuid",
@@ -20,6 +20,11 @@
     },
     "expires_at": {
       "title": "Expires At",
+      "type": "integer"
+    },
+    "auto_mute_after_s": {
+      "default": 0,
+      "title": "Auto Mute After S",
       "type": "integer"
     }
   },

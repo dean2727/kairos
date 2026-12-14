@@ -37,11 +37,14 @@ class TurnMode(StrEnum):
 
     ``push_to_talk``: the client does, with ``up`` (the web page's talk
     toggle). ``auto``: Kairos does, when the person sounds finished (the desk
-    robot, which only opens turns).
+    robot, which only opens turns). ``open_mic``: Kairos opens the turn too,
+    when it hears speech on a microphone the client leaves on (the web page,
+    hands-free).
     """
 
     PUSH_TO_TALK = "push_to_talk"
     AUTO = "auto"
+    OPEN_MIC = "open_mic"
 
 
 class PushToTalkState(StrEnum):

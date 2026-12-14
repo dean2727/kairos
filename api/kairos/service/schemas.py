@@ -22,8 +22,10 @@ class SessionRequest(BaseModel):
     Attributes:
         resume_session_id: A past conversation of the caller's to continue.
             Omitted, a new conversation starts.
-        turn_mode: Who ends the person's turn. The web page ends its own with
-            the talk toggle; the desk robot asks Kairos to.
+        turn_mode: Who opens and ends the person's turn. ``push_to_talk``:
+            the client, with its talk toggle. ``auto``: the client opens it
+            and Kairos ends it (the desk robot). ``open_mic``: Kairos does
+            both, on a microphone the client leaves on (the web page).
     """
 
     model_config = ConfigDict(frozen=True)
@@ -41,6 +43,9 @@ class SessionResponse(BaseModel):
         token: Meeting token for the caller's own participant.
         bot_name: Display name the agent joins under.
         expires_at: Unix timestamp after which the room stops accepting joins.
+        auto_mute_after_s: For a client that leaves its microphone on: seconds
+            with nothing said after which it should mute itself. Zero means
+            never.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -50,6 +55,7 @@ class SessionResponse(BaseModel):
     token: str
     bot_name: str
     expires_at: int
+    auto_mute_after_s: int = 0
 
 
 class GoogleSignInRequest(BaseModel):

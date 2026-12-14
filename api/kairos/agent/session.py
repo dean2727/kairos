@@ -35,7 +35,7 @@ class AgentSession(BaseModel):
             first. Empty for a new conversation.
         first_turn_index: Index the next turn gets, so a continued
             conversation's rows carry on from where it stopped.
-        turn_mode: Who ends the person's turn: the client, or Kairos.
+        turn_mode: Who opens and ends the person's turn: the client, Kairos, or both.
     """
 
     model_config = ConfigDict(frozen=True)

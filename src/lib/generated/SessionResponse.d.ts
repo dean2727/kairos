@@ -10,6 +10,7 @@ export type RoomUrl = string;
 export type Token = string;
 export type BotName = string;
 export type ExpiresAt = number;
+export type AutoMuteAfterS = number;
 
 /**
  * Everything the browser needs to join the conversation.
@@ -20,6 +21,9 @@ export type ExpiresAt = number;
  *     token: Meeting token for the caller's own participant.
  *     bot_name: Display name the agent joins under.
  *     expires_at: Unix timestamp after which the room stops accepting joins.
+ *     auto_mute_after_s: For a client that leaves its microphone on: seconds
+ *         with nothing said after which it should mute itself. Zero means
+ *         never.
  */
 export interface SessionResponse {
   session_id: SessionId;
@@ -27,4 +31,5 @@ export interface SessionResponse {
   token: Token;
   bot_name: BotName;
   expires_at: ExpiresAt;
+  auto_mute_after_s?: AutoMuteAfterS;
 }

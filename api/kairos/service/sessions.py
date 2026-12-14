@@ -240,6 +240,7 @@ class SessionManager:
             token=user_meeting_token,
             bot_name=self._settings.bot_name,
             expires_at=room.expires_at,
+            auto_mute_after_s=self._settings.open_mic_auto_mute_s,
         )
 
     async def shutdown(self) -> None:
