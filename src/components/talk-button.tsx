@@ -3,6 +3,7 @@
 import { Mic } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useSpaceKey } from "@/hooks/use-space-key";
 import { cn } from "@/lib/utils";
 
 interface TalkButtonProps {
@@ -48,25 +49,7 @@ export function TalkButton({ enabled, onStart, onEnd }: TalkButtonProps) {
     }
   }, [enabled, onEnd, onStart]);
 
-  useEffect(() => {
-    // Skip elements space already operates (buttons, links, inputs): letting
-    // both the native activation and this handler fire would toggle twice.
-    const spaceBelongsTo = (target: EventTarget | null): boolean =>
-      target instanceof HTMLElement &&
-      (target.isContentEditable ||
-        ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A"].includes(target.tagName));
-
-    const down = (event: KeyboardEvent) => {
-      if (event.code !== "Space" || event.repeat || spaceBelongsTo(event.target)) return;
-      event.preventDefault();
-      toggle();
-    };
-
-    window.addEventListener("keydown", down);
-    return () => {
-      window.removeEventListener("keydown", down);
-    };
-  }, [toggle]);
+  useSpaceKey(toggle);
 
   // If the session drops the control (error / disconnect), close a live mic.
   useEffect(() => {

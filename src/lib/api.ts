@@ -1,4 +1,4 @@
-import type { SessionRequest } from "@/lib/generated/SessionRequest";
+import type { SessionRequest, TurnMode } from "@/lib/generated/SessionRequest";
 import type { SessionResponse } from "@/lib/generated/SessionResponse";
 import { ApiError, apiRequest } from "@/lib/http";
 
@@ -20,13 +20,18 @@ const sessionError = (
  * request itself carries nothing about who is calling.
  *
  * @param resumeSessionId A past conversation to continue; omitted, a new one starts.
+ * @param turnMode Who opens and ends the turns: this page's talk toggle, or Kairos.
  * @throws SessionRequestError when the service is unreachable or refuses.
  */
 export async function createSession(
   token: string | null,
   resumeSessionId?: string,
+  turnMode: TurnMode = "push_to_talk",
 ): Promise<SessionResponse> {
-  const body: SessionRequest = resumeSessionId ? { resume_session_id: resumeSessionId } : {};
+  const body: SessionRequest = {
+    turn_mode: turnMode,
+    ...(resumeSessionId ? { resume_session_id: resumeSessionId } : {}),
+  };
   return apiRequest<SessionResponse>("/sessions", sessionError, {
     authenticated: true,
     token,

@@ -20,7 +20,7 @@ export type Phase =
 
 export type TurnAction =
   | { kind: "connecting" }
-  | { kind: "connected" }
+  | { kind: "connected"; handsFree: boolean }
   | { kind: "agent"; state: TurnState }
   | { kind: "talk-start" }
   | { kind: "talk-end" }
@@ -32,9 +32,15 @@ export interface TurnMachineState {
   phase: Phase;
   /** Why we are in the error phase, or why the agent ended the session; null otherwise. */
   message: string | null;
+  /** The mic stays on and Kairos opens and ends the turns; false under push-to-talk. */
+  handsFree: boolean;
 }
 
-export const initialTurnState: TurnMachineState = { phase: "offline", message: null };
+export const initialTurnState: TurnMachineState = {
+  phase: "offline",
+  message: null,
+  handsFree: false,
+};
 
 /** Phases in which pressing the talk toggle means something. */
 const TALKABLE: ReadonlySet<Phase> = new Set<Phase>([
@@ -67,31 +73,35 @@ export function isConnected(state: TurnMachineState): boolean {
 /**
  * Advance the turn machine.
  *
- * The agent is the authority on what it is doing, with one exception: while the
- * mic is open (listening), the person is speaking no matter what the agent last
- * said, so an agent update cannot pull the UI out of "listening".
+ * The agent is the authority on what it is doing, with one exception under
+ * push-to-talk: while the mic is open (listening), the person is speaking no
+ * matter what the agent last said, so an agent update cannot pull the UI out of
+ * "listening". Hands-free, the agent owns the turn's edges too, so it is
+ * followed everywhere.
  */
 export function turnReducer(state: TurnMachineState, action: TurnAction): TurnMachineState {
   switch (action.kind) {
     case "connecting":
-      return { phase: "connecting", message: null };
+      return { phase: "connecting", message: null, handsFree: false };
     case "connected":
-      return { phase: "idle", message: null };
+      return { phase: "idle", message: null, handsFree: action.handsFree };
     case "talk-start":
-      return canTalk(state) ? { phase: "listening", message: null } : state;
+      return canTalk(state) ? { ...state, phase: "listening", message: null } : state;
     case "talk-end":
-      return state.phase === "listening" ? { phase: "deciding", message: null } : state;
+      return state.phase === "listening" ? { ...state, phase: "deciding", message: null } : state;
     case "agent":
       if (!isConnected(state)) return state;
-      if (state.phase === "listening" && action.state !== "speaking") return state;
-      return { phase: action.state, message: null };
+      if (!state.handsFree && state.phase === "listening" && action.state !== "speaking") {
+        return state;
+      }
+      return { ...state, phase: action.state, message: null };
     case "left":
-      return { phase: "offline", message: null };
+      return { phase: "offline", message: null, handsFree: false };
     case "ended":
       // The agent left on its own. Not an error, but the person should know why.
-      return { phase: "offline", message: action.message };
+      return { phase: "offline", message: action.message, handsFree: false };
     case "failed":
-      return { phase: "error", message: action.message };
+      return { phase: "error", message: action.message, handsFree: false };
   }
 }
 

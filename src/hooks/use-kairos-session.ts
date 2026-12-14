@@ -40,6 +40,9 @@ function isAgentStateMessage(data: unknown): data is AgentStateMessage {
   );
 }
 
+/** Why the mic is off in a hands-free conversation: the person, or a long quiet. */
+type MuteCause = "you" | "quiet";
+
 export interface KairosSession extends TurnMachineState {
   session: SessionResponse | null;
   /** Attach this to an <audio> element so Kairos can be heard. */
@@ -47,24 +50,37 @@ export interface KairosSession extends TurnMachineState {
   /** Start a conversation, or continue the past one whose id is given. */
   connect: (resumeSessionId?: string) => Promise<void>;
   disconnect: () => Promise<void>;
+  /** Push-to-talk only: open and close the turn. */
   startTalking: () => Promise<void>;
   stopTalking: () => Promise<void>;
+  /** Hands-free only: whether the mic is off, so Kairos hears nothing. */
+  muted: boolean;
+  /** Whether it was muted for it, after a long quiet, instead of by the person. */
+  mutedForQuiet: boolean;
+  toggleMute: () => Promise<void>;
+}
+
+interface KairosSessionOptions {
+  /** The person's setting when a conversation starts; it holds until that one ends. */
+  pushToTalk: boolean;
 }
 
 /**
- * Owns the Daily call, the push-to-talk microphone, and the turn machine.
+ * Owns the Daily call, the microphone, and the turn machine.
  *
- * Turn boundaries are explicit: the microphone is closed except while a turn
- * is open, and each edge is sent to the agent as an app message, which is what
- * makes endpointing deterministic on the server.
+ * Under push-to-talk the microphone is closed except while a turn is open, and
+ * each edge is sent to the agent as an app message. Hands-free, the microphone
+ * stays on and the agent finds the turns in what it hears; the only control is
+ * mute, which turns the microphone off here so nothing leaves the browser.
  */
 /** Shown when the agent leaves on its own (its process stopped, or an idle timeout is set). */
 const AGENT_LEFT_MESSAGE =
   "Kairos left the conversation. Start a new one, or continue this one from History.";
 
-export function useKairosSession(): KairosSession {
+export function useKairosSession({ pushToTalk }: KairosSessionOptions): KairosSession {
   const [state, dispatch] = useReducer(turnReducer, initialTurnState);
   const [session, setSession] = useState<SessionResponse | null>(null);
+  const [muteCause, setMuteCause] = useState<MuteCause | null>(null);
   const { token } = useAuth();
   const callRef = useRef<DailyCall | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -75,6 +91,7 @@ export function useKairosSession(): KairosSession {
     micCloseTimer.current = null;
     const call = callRef.current;
     callRef.current = null;
+    setMuteCause(null);
     if (!call) return;
     await call.leave();
     await call.destroy();
@@ -89,8 +106,13 @@ export function useKairosSession(): KairosSession {
   const connect = useCallback(async (resumeSessionId?: string) => {
     if (callRef.current) return;
     dispatch({ kind: "connecting" });
+    const handsFree = !pushToTalk;
     try {
-      const created = await createSession(token, resumeSessionId);
+      const created = await createSession(
+        token,
+        resumeSessionId,
+        handsFree ? "open_mic" : "push_to_talk",
+      );
       setSession(created);
 
       const call = Daily.createCallObject({
@@ -126,10 +148,10 @@ export function useKairosSession(): KairosSession {
       });
 
       await call.join({ url: created.room_url, token: created.token });
-      // The mic is acquired at join so the first press is instant, then closed:
-      // push-to-talk means Kairos hears nothing until it is invited to.
-      await call.setLocalAudio(false);
-      dispatch({ kind: "connected" });
+      // The mic is acquired at join. Hands-free it stays on; under push-to-talk it
+      // is closed until the first press, so Kairos hears nothing until invited.
+      await call.setLocalAudio(handsFree);
+      dispatch({ kind: "connected", handsFree });
     } catch (cause) {
       await teardown();
       const message =
@@ -138,7 +160,7 @@ export function useKairosSession(): KairosSession {
           : "Could not join the room. Check microphone permissions.";
       dispatch({ kind: "failed", message });
     }
-  }, [teardown, token]);
+  }, [pushToTalk, teardown, token]);
 
   const disconnect = useCallback(async () => {
     await teardown();
@@ -188,5 +210,50 @@ export function useKairosSession(): KairosSession {
     }
   }, [sendPushToTalk, teardown]);
 
-  return { ...state, session, audioRef, connect, disconnect, startTalking, stopTalking };
+  const setMuted = useCallback(
+    async (next: MuteCause | null) => {
+      const call = callRef.current;
+      if (!call) return;
+      try {
+        if (next) {
+          // Ends a turn left open, so it is answered instead of waiting on a mic that went quiet.
+          sendPushToTalk("up");
+        }
+        await call.setLocalAudio(next === null);
+        setMuteCause(next);
+      } catch (cause) {
+        const message =
+          cause instanceof Error ? cause.message : "Could not switch the microphone.";
+        dispatch({ kind: "failed", message });
+        await teardown();
+      }
+    },
+    [sendPushToTalk, teardown],
+  );
+
+  const toggleMute = useCallback(
+    () => setMuted(muteCause ? null : "you"),
+    [muteCause, setMuted],
+  );
+
+  // A conversation never ends on its own, so an open mic left alone has to close itself.
+  const autoMuteAfterS = session?.auto_mute_after_s ?? 0;
+  useEffect(() => {
+    if (!state.handsFree || muteCause || state.phase !== "idle" || autoMuteAfterS <= 0) return;
+    const timer = setTimeout(() => void setMuted("quiet"), autoMuteAfterS * 1000);
+    return () => clearTimeout(timer);
+  }, [autoMuteAfterS, muteCause, setMuted, state.handsFree, state.phase]);
+
+  return {
+    ...state,
+    session,
+    audioRef,
+    connect,
+    disconnect,
+    startTalking,
+    stopTalking,
+    muted: muteCause !== null,
+    mutedForQuiet: muteCause === "quiet",
+    toggleMute,
+  };
 }

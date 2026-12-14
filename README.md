@@ -590,10 +590,39 @@ Or from the repo root, in two terminals: `make api` and `make web`.
 `make api` runs with `LOG_LEVEL=DEBUG` and appends to `api/logs/kairos.log`.
 
 Then open [localhost:3000](http://localhost:3000), sign in with Google (see
-[Google sign-in](#google-sign-in)), press **Start talking**, and press the
-button (or the spacebar) to speak — press again when you are done. No need to hold it
-down. The orb reflects the turn machine: idle → listening → deciding → speaking.
-Speaking over Kairos cuts it off and logs the barge-in.
+[Google sign-in](#google-sign-in)), press **Start talking**, and talk. The orb reflects
+the turn machine: idle → listening → deciding → speaking. Speaking over Kairos cuts it
+off and logs the barge-in.
+
+### Hands-free, or push-to-talk
+
+Hands-free is the default. The mic stays on for the whole conversation; Kairos opens
+your turn when it hears speech and ends it when you sound finished (the session is
+opened with `turn_mode: "open_mic"`). The button and the spacebar mute and unmute.
+Muted, the mic is off in the browser, so nothing reaches Kairos.
+
+- **Auto-mute.** After `OPEN_MIC_AUTO_MUTE_S` (3 minutes) with nothing said, the page
+  mutes itself and says so. A conversation never ends on its own, so this is what stops
+  a forgotten tab from listening. `0` turns it off.
+- **Between turns nothing is transcribed.** Audio is held back from Deepgram until
+  speech starts, then sent from `OPEN_MIC_PREROLL_MS` (500 ms) before that point so the
+  first word is whole.
+- **Push to talk** is a switch under **Start talking**, off by default and remembered
+  in this browser. On, the mic opens only when you press the button (or the spacebar)
+  and you press again when you are done. It applies from the next conversation you
+  start.
+- An open mic hears everyone. Another voice in the room, a call, or a video becomes a
+  turn; mute, or switch push-to-talk on, when that matters.
+
+To check that speech opens a turn without losing its first word (macOS `say`, no
+network):
+
+```bash
+cd api && uv run python scripts/verify_auto_turn.py --open-mic
+```
+
+You should see `turn opened ...ms after the speech began; audio sent on from ...ms
+before it`, then the turn ending a few hundred milliseconds after the speech.
 
 Health, including how many conversations are live: `curl localhost:8000/health`.
 
@@ -662,8 +691,9 @@ API_HOST=0.0.0.0 CONTEXT_SOURCES=true make api
 
 The robot opens sessions with `turn_mode: "auto"`. It only opens turns; Kairos closes
 them when you sound finished (Silero finds the pause, Smart Turn v3 judges it). A
-pause that sounds unfinished is held open up to `SMART_TURN_STOP_S`. The web page keeps
-its talk toggle.
+pause that sounds unfinished is held open up to `SMART_TURN_STOP_S`. The web page's
+hands-free mode ends turns the same way, and opens them too (see
+[Hands-free, or push-to-talk](#hands-free-or-push-to-talk)).
 
 Cutting in: a new turn cancels a reply that is still being prepared, not only one being
 spoken. The robot opens turns over a reply with `wait_for_words`, so the reply carries
@@ -682,7 +712,7 @@ speech, and the unfinished one held for about `SMART_TURN_STOP_S`.
 
 ### Holding silence
 
-In robot sessions Kairos has a seventh move, `hold_silence`: when your turn ends it can
+In robot and hands-free sessions Kairos has a seventh move, `hold_silence`: when your turn ends it can
 say nothing and keep listening, so you can finish the thought. Whatever you say next
 joins what you already said and is answered once. If you say nothing for
 `HOLD_SILENCE_MAX_S`, it answers what you said, and it will not hold again on that
@@ -744,7 +774,8 @@ make reset-tape
 ```
 
 **4. Session A — one conversation that touches every arm.** Open
-[localhost:3000](http://localhost:3000), press **Start talking**, then for each line
+[localhost:3000](http://localhost:3000), switch **Push to talk** on so each line is
+sent exactly when you choose, press **Start talking**, then for each line
 press the button (or spacebar) to open the mic, say it, and press again to send. Say
 them in this order (later ones need earlier turns as history):
 
